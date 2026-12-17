@@ -1,0 +1,9 @@
+	services = {
+		    1419      - 	application.com.apple.shortcuts.events.1152921500312110269.1152921500312110274
+		     807      - 	com.apple.syncdefaultsd
+		     889      - 	com.apple.assistantd
+		       0      - 	dev.wargo.fixture-cal
+		       0      1 	dev.wargo.fixture-fail
+		       0      - 	dev.wargo.fixture-int
+		       0     -9 	dev.wargo.fixture-kill
+	}
