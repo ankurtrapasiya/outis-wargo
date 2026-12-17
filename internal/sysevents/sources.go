@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -50,11 +49,9 @@ func readJournal(ctx context.Context, since time.Time, warnings bool) ([]raw, So
 	werr := cmd.Wait()
 	st := SourceStatus{Available: true}
 	msg := stderr.String()
-	switch {
-	case strings.Contains(msg, "not seeing messages from other users and the system"),
-		strings.Contains(msg, "No journal files were opened due to insufficient permissions"):
-		st.Note = fmt.Sprintf("Only messages from %s are visible. Add the account to the systemd-journal group to see system and kernel events.", host.AdminName())
-	case werr != nil && len(list) == 0:
+	if note := journal.PermissionNote(msg, host.AdminName()); note != "" {
+		st.Note = note
+	} else if werr != nil && len(list) == 0 {
 		st = SourceStatus{Note: "journalctl failed: " + firstLine(msg, werr)}
 	}
 	return list, st

@@ -25,3 +25,13 @@ func Message(m json.RawMessage) string {
 	}
 	return ""
 }
+
+// PermissionNote explains, from journalctl's stderr, that account can see
+// only its own messages; "" when the whole journal was readable.
+func PermissionNote(stderr, account string) string {
+	if strings.Contains(stderr, "not seeing messages from other users and the system") ||
+		strings.Contains(stderr, "No journal files were opened due to insufficient permissions") {
+		return "Only messages from " + account + " are visible. Add the account to the systemd-journal group to see system messages."
+	}
+	return ""
+}
