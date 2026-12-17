@@ -42,7 +42,7 @@ import (
 var readTools = []string{
 	"system_overview", "host_info", "storage", "list_processes", "list_containers", "container_logs",
 	"updates_status", "recent_events", "notifications", "jobs", "job_status", "torrents", "torrent_search",
-	"media_activity", "approval_status",
+	"media_activity", "approval_status", "services_list", "service_status", "service_log",
 }
 
 // readHarness is an enabled Service with its own tools, a private API mux
@@ -60,7 +60,7 @@ func newReadHarness(t *testing.T) *readHarness {
 	enable(t, s, NetworkLocal)
 	api := http.NewServeMux()
 	s.SetAPI(api)
-	serveCaps(api, "docker", "transmission", "prowlarr", "plex", "events")
+	serveCaps(api, "docker", "transmission", "prowlarr", "plex", "events", "services")
 	ag, token := newAgent(t, s, LevelRead)
 	return &readHarness{s: s, api: api, agent: ag, cs: session(t, s, token)}
 }

@@ -67,6 +67,9 @@ func (s *Service) addReadTools() {
 	addTool(s, torrentSearchSpec, s.torrentSearch)
 	addTool(s, mediaSpec, s.mediaActivity)
 	addTool(s, approvalStatusSpec, s.approvalStatus)
+	addTool(s, servicesListSpec, s.servicesList)
+	addTool(s, serviceStatusSpec, s.serviceStatus)
+	addTool(s, serviceLogSpec, s.serviceLog)
 }
 
 // readSpec is a read-level, read-only tool reaching patterns.

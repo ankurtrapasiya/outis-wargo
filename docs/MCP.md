@@ -212,6 +212,13 @@ when that feature is available. A higher level includes everything below it.
   count).
 - `recent_events`: errors and warnings of the last 24 hours, grouped, with
   secrets masked.
+- `services_list`: background services (systemd units on Linux, launchd jobs
+  on macOS) with their state and last result, optionally only failed ones (at
+  most 300, with the total).
+- `service_status`: one service's state, how it last ended (exit code or
+  signal), start and stop times, and for a timer its last and next run.
+- `service_log`: the last lines a service wrote (100 by default, at most
+  500), with secrets masked.
 - `notifications`: Wargo's current notifications.
 - `jobs`: running and recent long jobs.
 - `job_status`: one job's progress, result and log tail, with secrets masked.
@@ -220,6 +227,13 @@ when that feature is available. A higher level includes everything below it.
 - `torrent_search`: search Prowlarr for torrents.
 - `media_activity`: what Plex is playing, what was watched and what was added.
 - `approval_status`: the state of the agent's own admin requests.
+
+The service tools never return a service's command line or environment, and
+`service_log` leaves out login and authentication records (journal lines from
+the auth and authpriv facilities), saying how many it hid. On macOS, launchd
+does not record when a job stopped or last ran, and keeps no log of its own:
+`service_log` reads the files a job writes its output to, if it has any. Each
+`service_log` call is audited with the service it read.
 
 ### Everyday actions
 
