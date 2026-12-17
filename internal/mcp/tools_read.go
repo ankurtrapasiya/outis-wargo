@@ -37,11 +37,17 @@ import (
 // single mcp.read audit entry with a count.
 const readFoldWindow = 10 * time.Minute
 
-// auditRead records a read tool call (folded).
-func (s *Service) auditRead(ctx context.Context, spec ToolSpec) {
+// auditReadTarget records a read tool call, folded per agent and target:
+// the tool's name, followed by what it read when target is set.
+func (s *Service) auditReadTarget(ctx context.Context, spec ToolSpec, target string) {
 	c, _ := callerFrom(ctx)
+	if target != "" {
+		target = spec.Name + " " + target
+	} else {
+		target = spec.Name
+	}
 	if r, err := agentRequest(ctx, c, spec.Name, http.MethodPost, Path, nil); err == nil {
-		s.audit.WriteFolded(r, audit.Event{Action: "mcp.read", Target: spec.Name}, readFoldWindow)
+		s.audit.WriteFolded(r, audit.Event{Action: "mcp.read", Target: target}, readFoldWindow)
 	}
 }
 

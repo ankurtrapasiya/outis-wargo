@@ -3,6 +3,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"net"
@@ -1023,5 +1024,44 @@ func TestRecentEventsHiddenWhereUnavailable(t *testing.T) {
 	names := toolNames(t, session(t, s, token))
 	if slices.Contains(names, "recent_events") || !slices.Contains(names, "system_overview") {
 		t.Fatalf("tools %v", names)
+	}
+}
+
+// A read tool that audits in its handler records what it read, folded per
+// target; other read tools keep their plain entries (TestReadCallsFold).
+func TestReadAuditTarget(t *testing.T) {
+	s, _ := endpointService(t, nil, nil)
+	enable(t, s, NetworkLocal)
+	s.SetAPI(http.NewServeMux())
+	spec := ToolSpec{Name: "t", Level: LevelRead, ReadOnly: true, AuditInHandler: true}
+	addTool(s, spec, func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		Target string `json:"target"`
+	}) (*sdk.CallToolResult, struct{}, error) {
+		s.auditReadTarget(ctx, spec, in.Target)
+		return nil, struct{}{}, nil
+	})
+	_, token := newAgent(t, s, LevelRead)
+	cs := session(t, s, token)
+	var out map[string]any
+	for _, target := range []string{"system/a.service", "system/a.service", "system/b.service"} {
+		toolOK(t, cs, "t", map[string]any{"target": target}, &out)
+	}
+	rows, err := s.st.DB.Query(`SELECT target, details FROM audit_log WHERE action = 'mcp.read' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var target, details string
+		rows.Scan(&target, &details)
+		var d struct {
+			Count int `json:"count"`
+		}
+		json.Unmarshal([]byte(details), &d)
+		got = append(got, target+"="+strconv.Itoa(d.Count))
+	}
+	if !slices.Equal(got, []string{"t system/a.service=2", "t system/b.service=1"}) {
+		t.Fatalf("mcp.read entries %v", got)
 	}
 }
