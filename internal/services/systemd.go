@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,11 +24,30 @@ type systemd struct {
 	run       runner
 	adminUID  func() int // -1 when no admin account is known
 	adminName func() string
+	// journalLimited says the system journal is hidden from Wargo, which
+	// journalctl does not report.
+	journalLimited func() bool
 }
 
 // NewSystemd reads systemd and the journal on this host.
 func NewSystemd() Backend {
-	return &systemd{run: hostRunner, adminUID: host.AdminUID, adminName: host.AdminName}
+	return &systemd{run: hostRunner, adminUID: host.AdminUID, adminName: host.AdminName, journalLimited: journalLimited}
+}
+
+// journalLimited is true when Wargo runs natively as an account that may
+// not read the system journal: not root and in none of the groups
+// systemd grants it to.
+func journalLimited() bool {
+	if host.Container() || os.Geteuid() == 0 {
+		return false
+	}
+	gids, _ := os.Getgroups()
+	for _, gid := range gids {
+		if g, err := user.LookupGroupId(strconv.Itoa(gid)); err == nil && slices.Contains([]string{"systemd-journal", "adm", "wheel"}, g.Name) {
+			return false
+		}
+	}
+	return true
 }
 
 func (*systemd) Kind() string                          { return "systemd" }
@@ -166,7 +187,11 @@ func (d *systemd) Log(ctx context.Context, scope Scope, name string, lines int) 
 	out, stderr, err := d.run(ctx, false, cmdEnv(false, "LC_ALL=C"), argv...)
 	res.Lines, res.Hidden = parseJournalLines(bytes.NewReader(out), lines)
 	res.Truncated = len(res.Lines) == lines
-	switch note := journal.PermissionNote(string(stderr), d.adminName()); {
+	note := journal.PermissionNote(string(stderr), d.adminName())
+	if note == "" && scope == ScopeSystem && d.journalLimited() {
+		note = journal.LimitedNote(d.adminName())
+	}
+	switch {
 	case note != "":
 		res.Note = note
 	case err != nil && len(res.Lines) == 0:

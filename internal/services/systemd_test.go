@@ -64,7 +64,8 @@ func (f *fakeRun) called(prefix string) int {
 }
 
 func newTestSystemd(f *fakeRun) *systemd {
-	return &systemd{run: f.run, adminUID: func() int { return 1000 }, adminName: func() string { return "tester" }}
+	return &systemd{run: f.run, adminUID: func() int { return 1000 }, adminName: func() string { return "tester" },
+		journalLimited: func() bool { return false }}
 }
 
 const listArgv = "systemctl list-units --all --plain --no-legend --no-pager --type=service,timer,socket"
@@ -201,5 +202,20 @@ func TestSystemdLogUnreadable(t *testing.T) {
 	res, err := newTestSystemd(f).Log(t.Context(), ScopeSystem, "nginx.service", 10)
 	if err != nil || len(res.Lines) != 0 || !strings.Contains(res.Note, "systemd-journal") {
 		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// journalctl reports nothing when it hides the system journal from an
+// account outside the journal groups, so the note comes from the groups.
+func TestSystemdLogLimitedAccount(t *testing.T) {
+	d := newTestSystemd(logFake(""))
+	d.journalLimited = func() bool { return true }
+	res, err := d.Log(t.Context(), ScopeSystem, "nginx.service", 10)
+	if err != nil || !strings.Contains(res.Note, "systemd-journal") {
+		t.Fatalf("%+v %v", res, err)
+	}
+	res, _ = d.Log(t.Context(), ScopeUser, "sync.service", 10)
+	if res.Note != "" {
+		t.Fatalf("user scope: %q", res.Note)
 	}
 }

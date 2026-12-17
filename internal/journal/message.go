@@ -31,7 +31,12 @@ func Message(m json.RawMessage) string {
 func PermissionNote(stderr, account string) string {
 	if strings.Contains(stderr, "not seeing messages from other users and the system") ||
 		strings.Contains(stderr, "No journal files were opened due to insufficient permissions") {
-		return "Only messages from " + account + " are visible. Add the account to the systemd-journal group to see system messages."
+		return LimitedNote(account)
 	}
 	return ""
+}
+
+// LimitedNote says that account sees only its own journal messages.
+func LimitedNote(account string) string {
+	return "Only messages from " + account + " are visible. Add the account to the systemd-journal group to see system messages."
 }
