@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kushalpandya/wargo/internal/host"
+	"github.com/kushalpandya/wargo/internal/journal"
 )
 
 // maxJournal caps the entries read per query (newest first), so a host
@@ -86,7 +87,7 @@ func parseJournal(r interface{ Read([]byte) (int, error) }) []raw {
 			continue
 		}
 		us, _ := strconv.ParseInt(e.TS, 10, 64)
-		ev := raw{source: SrcSystem, level: LevelError, origin: e.Ident, unit: e.Unit, message: journalMessage(e.Message), ts: time.UnixMicro(us)}
+		ev := raw{source: SrcSystem, level: LevelError, origin: e.Ident, unit: e.Unit, message: journal.Message(e.Message), ts: time.UnixMicro(us)}
 		if e.Priority == "4" {
 			ev.level = LevelWarning
 		}
@@ -102,25 +103,6 @@ func parseJournal(r interface{ Read([]byte) (int, error) }) []raw {
 		list = append(list, ev)
 	}
 	return list
-}
-
-// journalMessage decodes MESSAGE, which journalctl emits as a string, or
-// as an array of bytes when it isn't valid UTF-8.
-func journalMessage(m json.RawMessage) string {
-	var s string
-	if json.Unmarshal(m, &s) == nil {
-		return s
-	}
-	var b []byte
-	var ints []int
-	if json.Unmarshal(m, &ints) == nil {
-		b = make([]byte, 0, len(ints))
-		for _, i := range ints {
-			b = append(b, byte(i))
-		}
-		return strings.ToValidUTF8(string(b), "\uFFFD")
-	}
-	return ""
 }
 
 // containerEvents reads crashes, out-of-memory kills and failing health
