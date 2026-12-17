@@ -1,0 +1,15 @@
+MainPID=0
+Result=exit-code
+NRestarts=0
+ExecMainPID=1864
+ExecMainCode=1
+ExecMainStatus=1
+Id=wargo-fixture-fail.service
+Description=/bin/sh -c "echo starting; echo \"config missing\" >&2; exit 1"
+LoadState=loaded
+ActiveState=failed
+SubState=failed
+UnitFileState=transient
+StateChangeTimestamp=Thu 2026-12-17 17:15:17 UTC
+ActiveEnterTimestamp=
+InactiveEnterTimestamp=Thu 2026-12-17 17:15:17 UTC

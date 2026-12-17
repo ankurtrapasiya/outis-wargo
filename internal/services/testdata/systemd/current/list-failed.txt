@@ -1,0 +1,3 @@
+cloud-final.service        loaded failed failed Cloud-init: Final Stage
+wargo-fixture-fail.service loaded failed failed /bin/sh -c "echo starting; echo \"config missing\" >&2; exit 1"
+wargo-fixture-kill.service loaded failed failed /bin/sleep 600

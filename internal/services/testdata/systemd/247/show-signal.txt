@@ -1,0 +1,15 @@
+MainPID=0
+Result=signal
+NRestarts=0
+ExecMainPID=59
+ExecMainCode=2
+ExecMainStatus=9
+Id=wargo-fixture-kill.service
+Description=/bin/sleep 600
+LoadState=loaded
+ActiveState=failed
+SubState=failed
+UnitFileState=transient
+StateChangeTimestamp=Thu 2026-12-17 17:16:21 UTC
+ActiveEnterTimestamp=Thu 2026-12-17 17:16:20 UTC
+InactiveEnterTimestamp=Thu 2026-12-17 17:16:21 UTC
