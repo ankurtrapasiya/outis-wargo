@@ -7,12 +7,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/kushalpandya/wargo/internal/host"
+	"github.com/kushalpandya/wargo/internal/journal"
 )
 
 // maxJournal caps the entries read per query (newest first), so a host
@@ -49,23 +49,12 @@ func readJournal(ctx context.Context, since time.Time, warnings bool) ([]raw, So
 	werr := cmd.Wait()
 	st := SourceStatus{Available: true}
 	msg := stderr.String()
-	switch {
-	case strings.Contains(msg, "not seeing messages from other users and the system"),
-		strings.Contains(msg, "No journal files were opened due to insufficient permissions"):
-		st.Note = fmt.Sprintf("Only messages from %s are visible. Add the account to the systemd-journal group to see system and kernel events.", host.AdminName())
-	case werr != nil && len(list) == 0:
-		st = SourceStatus{Note: "journalctl failed: " + firstLine(msg, werr)}
+	if note := journal.AccessNote(msg, host.AdminName(), journal.Limited()); note != "" {
+		st.Note = note
+	} else if werr != nil && len(list) == 0 {
+		st = SourceStatus{Note: "journalctl failed: " + host.FirstLine(msg, werr)}
 	}
 	return list, st
-}
-
-func firstLine(s string, err error) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return err.Error()
-	}
-	l, _, _ := strings.Cut(s, "\n")
-	return l
 }
 
 func parseJournal(r interface{ Read([]byte) (int, error) }) []raw {
@@ -86,7 +75,7 @@ func parseJournal(r interface{ Read([]byte) (int, error) }) []raw {
 			continue
 		}
 		us, _ := strconv.ParseInt(e.TS, 10, 64)
-		ev := raw{source: SrcSystem, level: LevelError, origin: e.Ident, unit: e.Unit, message: journalMessage(e.Message), ts: time.UnixMicro(us)}
+		ev := raw{source: SrcSystem, level: LevelError, origin: e.Ident, unit: e.Unit, message: journal.Message(e.Message), ts: time.UnixMicro(us)}
 		if e.Priority == "4" {
 			ev.level = LevelWarning
 		}
@@ -102,25 +91,6 @@ func parseJournal(r interface{ Read([]byte) (int, error) }) []raw {
 		list = append(list, ev)
 	}
 	return list
-}
-
-// journalMessage decodes MESSAGE, which journalctl emits as a string, or
-// as an array of bytes when it isn't valid UTF-8.
-func journalMessage(m json.RawMessage) string {
-	var s string
-	if json.Unmarshal(m, &s) == nil {
-		return s
-	}
-	var b []byte
-	var ints []int
-	if json.Unmarshal(m, &ints) == nil {
-		b = make([]byte, 0, len(ints))
-		for _, i := range ints {
-			b = append(b, byte(i))
-		}
-		return strings.ToValidUTF8(string(b), "\uFFFD")
-	}
-	return ""
 }
 
 // containerEvents reads crashes, out-of-memory kills and failing health

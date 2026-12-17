@@ -36,6 +36,9 @@ type ToolSpec struct {
 	Admin bool
 	// The tool's annotations.
 	ReadOnly, Destructive, Idempotent bool
+	// AuditInHandler: the handler writes its own mcp.read entry with
+	// auditReadTarget, instead of addTool.
+	AuditInHandler bool
 	// Needs is a capability key ("plex"); the tool is hidden and refused
 	// while that capability is not available. "" if none.
 	Needs  string
@@ -95,8 +98,8 @@ func addTool[In, Out any](s *Service, spec ToolSpec, h sdk.ToolHandlerFor[In, Ou
 			}
 			return nil, zero, toolFailure(spec, err)
 		}
-		if spec.ReadOnly {
-			s.auditRead(ctx, spec)
+		if spec.ReadOnly && !spec.AuditInHandler {
+			s.auditReadTarget(ctx, spec, "")
 		}
 		res, out, err = h(ctx, req, in)
 		if err != nil {

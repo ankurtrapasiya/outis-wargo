@@ -1,0 +1,64 @@
+gui/501/dev.wargo.fixture-cal = {
+	active count = 0
+	path = /private/tmp/wargo-fixture/dev.wargo.fixture-cal.plist
+	type = LaunchAgent
+	state = not running
+
+	program = /usr/bin/true
+	arguments = {
+		/usr/bin/true
+	}
+
+	stdout path = /tmp/wargo-fixture/dev.wargo.fixture-cal.out
+	stderr path = /tmp/wargo-fixture/dev.wargo.fixture-cal.err
+	inherited environment = {
+	}
+
+	default environment = {
+	}
+
+	environment = {
+	}
+
+	domain = gui/501 [100022]
+	asid = 100022
+	minimum runtime = 10
+	exit timeout = 5
+	runs = 0
+	last exit code = (never exited)
+
+	event triggers = {
+		dev.wargo.fixture-cal.268435504 => {
+			keepalive = 0
+			service = dev.wargo.fixture-cal
+			stream = com.apple.launchd.calendarinterval
+			monitor = com.apple.UserEventAgent-Aqua
+			descriptor = {
+				"Minute" => 0
+				"Hour" => 3
+			}
+		}
+	}
+
+	event channels = {
+		"com.apple.launchd.calendarinterval" = {
+			port = 0x0
+			active = 0
+			managed = 1
+			reset = 0
+			hide = 0
+			watching = 1
+		}
+	}
+
+	spawn type = daemon (3)
+	jetsam priority = 40
+	jetsam memory limit (active) = (unlimited)
+	jetsam memory limit (inactive) = (unlimited)
+	jetsamproperties category = daemon
+	jetsam thread limit = 32
+	cpumon = default
+	sanitizer flags = 0x0
+
+	properties = inferred program
+}

@@ -1,0 +1,15 @@
+MainPID=0
+Result=success
+NRestarts=0
+ExecMainPID=0
+ExecMainCode=0
+ExecMainStatus=0
+Id=wargo-fixture-nope.service
+Description=wargo-fixture-nope.service
+LoadState=not-found
+ActiveState=inactive
+SubState=dead
+UnitFileState=
+StateChangeTimestamp=
+ActiveEnterTimestamp=
+InactiveEnterTimestamp=
