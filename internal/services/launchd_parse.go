@@ -131,25 +131,12 @@ func jobFromPrint(b []byte, scope Scope, now time.Time) (Service, jobFiles, erro
 		}
 	}
 
-	switch {
-	case signal != "":
-		s.Result, s.LastExit = "signal", &Exit{Signal: launchdSignal(signal)}
-	case exitCode != nil && *exitCode != 0:
-		s.Result, s.LastExit = "exit-code", &Exit{Code: exitCode}
-	case exitCode != nil:
-		s.Result, s.LastExit = "success", &Exit{Code: exitCode}
+	if signal != "" {
+		signal = launchdSignal(signal)
 	}
+	s.Result, s.LastExit = launchdExit(exitCode, signal)
 	scheduled := len(calendars) > 0 || interval != ""
-	switch {
-	case s.PID > 0:
-		s.State = StateRunning
-	case s.Result == "signal" || s.Result == "exit-code":
-		s.State = StateFailed
-	case scheduled:
-		s.State = StateWaiting
-	default:
-		s.State = StateInactive
-	}
+	s.State = launchdState(s.PID, s.Result, scheduled)
 	if scheduled {
 		s.Timer = &Timer{Schedule: launchdSchedule(calendars, interval)}
 		for _, c := range calendars {

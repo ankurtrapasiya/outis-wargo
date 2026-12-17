@@ -69,7 +69,7 @@ type Service struct {
 	StoppedAt   *time.Time `json:"stoppedAt,omitempty"`
 	Restarts    *int       `json:"restarts,omitempty"`
 	Timer       *Timer     `json:"timer,omitempty"`
-	LogSource   string     `json:"logSource"`
+	LogSource   string     `json:"logSource,omitempty"`
 	Note        string     `json:"note,omitempty"`
 }
 
