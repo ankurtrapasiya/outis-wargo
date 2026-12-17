@@ -49,21 +49,12 @@ func readJournal(ctx context.Context, since time.Time, warnings bool) ([]raw, So
 	werr := cmd.Wait()
 	st := SourceStatus{Available: true}
 	msg := stderr.String()
-	if note := journal.PermissionNote(msg, host.AdminName()); note != "" {
+	if note := journal.AccessNote(msg, host.AdminName(), journal.Limited()); note != "" {
 		st.Note = note
 	} else if werr != nil && len(list) == 0 {
-		st = SourceStatus{Note: "journalctl failed: " + firstLine(msg, werr)}
+		st = SourceStatus{Note: "journalctl failed: " + host.FirstLine(msg, werr)}
 	}
 	return list, st
-}
-
-func firstLine(s string, err error) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return err.Error()
-	}
-	l, _, _ := strings.Cut(s, "\n")
-	return l
 }
 
 func parseJournal(r interface{ Read([]byte) (int, error) }) []raw {

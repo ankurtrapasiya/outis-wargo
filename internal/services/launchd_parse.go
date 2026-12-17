@@ -59,9 +59,6 @@ func parseDomainServices(b []byte) []domainRow {
 // every other block (arguments, the environments) is skipped.
 func jobFromPrint(b []byte, scope Scope, now time.Time) (Service, jobFiles, error) {
 	text := string(b)
-	if strings.Contains(text, "Could not find service") {
-		return Service{}, jobFiles{}, ErrNotFound
-	}
 	s := Service{Scope: scope, Kind: "job", LogSource: SourceNone}
 	var files jobFiles
 	var calendars []map[string]int

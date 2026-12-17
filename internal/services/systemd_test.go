@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeRun answers commands by the first matching argv prefix and records
@@ -65,7 +66,7 @@ func (f *fakeRun) called(prefix string) int {
 
 func newTestSystemd(f *fakeRun) *systemd {
 	return &systemd{run: f.run, adminUID: func() int { return 1000 }, adminName: func() string { return "tester" },
-		journalLimited: func() bool { return false }}
+		journalLimited: func() bool { return false }, booted: func() bool { return true }}
 }
 
 const listArgv = "systemctl list-units --all --plain --no-legend --no-pager --type=service,timer,socket"
@@ -188,11 +189,34 @@ func TestSystemdLogNotFound(t *testing.T) {
 	}
 }
 
+// A log of nothing but login records: no lines, the hidden count, no error.
 func TestSystemdLogAuthNote(t *testing.T) {
-	f := logFake(journalLine("4", "6", "a", 3) + journalLine("10", "6", "b", 2) + journalLine("4", "6", "c", 1) + journalLine("3", "6", "ok", 0))
+	f := logFake(journalLine("4", "6", "a", 3) + journalLine("10", "6", "b", 2) + journalLine("4", "6", "c", 1))
 	res, err := newTestSystemd(f).Log(t.Context(), ScopeSystem, "ssh.service", 10)
-	if err != nil || res.Note != "3 lines hidden: login and authentication records" || res.Hidden != 3 || len(res.Lines) != 1 || res.Source != SourceJournal {
+	if err != nil || res.Note != "3 lines hidden: login and authentication records" || res.Hidden != 3 || len(res.Lines) != 0 || res.Source != SourceJournal {
 		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+func TestSystemdAvailable(t *testing.T) {
+	d := newTestSystemd(&fakeRun{})
+	if ok, _ := d.Available(t.Context()); !ok {
+		t.Fatal("booted host reported unavailable")
+	}
+	d.booted = func() bool { return false }
+	if ok, note := d.Available(t.Context()); ok || !strings.Contains(note, "systemd") {
+		t.Fatal(ok, note)
+	}
+}
+
+func TestHostRunnerTimeout(t *testing.T) {
+	old := cmdTimeout
+	cmdTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { cmdTimeout = old })
+	start := time.Now()
+	_, _, err := hostRunner(t.Context(), false, nil, "sleep", "5")
+	if err == nil || !strings.Contains(err.Error(), "timed out") || time.Since(start) > 3*time.Second {
+		t.Fatal(err, time.Since(start))
 	}
 }
 

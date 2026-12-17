@@ -255,3 +255,13 @@ func executable(hostPath string) bool {
 
 // ErrNotContainer is returned by container-only helpers in native mode.
 var ErrNotContainer = errors.New("not in container mode")
+
+// FirstLine is the first line of a command's stderr, or err when stderr is
+// empty.
+func FirstLine(stderr string, err error) string {
+	l, _, _ := strings.Cut(strings.TrimSpace(stderr), "\n")
+	if l == "" && err != nil {
+		return err.Error()
+	}
+	return l
+}

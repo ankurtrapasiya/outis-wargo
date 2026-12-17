@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
 # Captures systemctl and journalctl output for the parser tests. Run as
 # root on a disposable systemd host: capture-systemd.sh <out-dir>.
 # It makes three transient units and removes them again.

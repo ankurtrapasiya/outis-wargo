@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -63,11 +62,12 @@ func (l *launchd) print(ctx context.Context, scope Scope, label string) ([]byte,
 		if rerr == nil {
 			return out, nil
 		}
-		if label != "" && bytes.Contains(append(out, stderr...), []byte("Could not find service")) {
+		notFound := []byte("Could not find service")
+		if label != "" && (bytes.Contains(out, notFound) || bytes.Contains(stderr, notFound)) {
 			err = ErrNotFound
 			continue
 		}
-		err = errors.New(firstLine(stderr, rerr))
+		err = errors.New(host.FirstLine(string(stderr), rerr))
 	}
 	return nil, err
 }
@@ -77,7 +77,7 @@ func (l *launchd) List(ctx context.Context, scope Scope, failed, all bool) (List
 	for _, sc := range scopes(scope) {
 		out, err := l.print(ctx, sc, "")
 		if err != nil {
-			if sc == ScopeUser && scope == "" {
+			if sc == ScopeUser {
 				res.Notes = append(res.Notes, "User jobs are not shown: "+err.Error()+".")
 				continue
 			}
@@ -186,7 +186,10 @@ func tail(path string, n int) (lines []string, mod time.Time, cut bool, err erro
 		all = nil
 	}
 	cut = off > 0 || len(all) > n
-	return slices.Clone(all[max(len(all)-n, 0):]), st.ModTime(), cut, nil
+	for _, l := range all[max(len(all)-n, 0):] {
+		lines = append(lines, capLine(l))
+	}
+	return lines, st.ModTime(), cut, nil
 }
 
 // launchdExit is a job's result and last exit from its exit code (nil if

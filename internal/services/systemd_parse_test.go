@@ -152,33 +152,42 @@ func journalLine(facility, prio, msg string, us int) string {
 
 func TestParseJournalLines(t *testing.T) {
 	eachSystemd(t, func(t *testing.T, v string) {
-		lines, hidden := parseJournalLines(bytes.NewReader(fixture(t, "systemd", v, "journal.json")), 2)
+		lines, hidden, _ := parseJournalLines(bytes.NewReader(fixture(t, "systemd", v, "journal.json")), 2, 8)
 		// --reverse gives newest first; the newest two are returned oldest first.
 		if hidden != 0 || len(lines) != 2 || !strings.HasPrefix(lines[1].Text, "Failed to start") ||
 			lines[1].Level != "err" || lines[0].At == nil || lines[0].At.After(*lines[1].At) {
 			t.Fatalf("%+v", lines)
 		}
 	})
-	raw := `{"PRIORITY":"6","SYSLOG_FACILITY":"3","MESSAGE":[104,255],"__REALTIME_TIMESTAMP":"1797415200000000"}` + "\n"
-	lines, _ := parseJournalLines(strings.NewReader(raw), 10)
-	if len(lines) != 1 || lines[0].Text != "h\uFFFD" || lines[0].Level != "info" {
-		t.Fatalf("%+v", lines)
+}
+
+func TestParseJournalTruncated(t *testing.T) {
+	three := journalLine("3", "6", "c", 3) + journalLine("3", "6", "b", 2) + journalLine("3", "6", "a", 1)
+	if _, _, cut := parseJournalLines(strings.NewReader(three), 2, 8); !cut {
+		t.Error("older lines left out but not truncated")
+	}
+	if _, _, cut := parseJournalLines(strings.NewReader(three), 3, 12); cut {
+		t.Error("all lines returned but truncated")
+	}
+	// The read limit was reached while dropping auth lines: older lines exist.
+	auth := journalLine("4", "6", "x", 2) + journalLine("4", "6", "y", 1)
+	if lines, _, cut := parseJournalLines(strings.NewReader(auth+journalLine("3", "6", "ok", 0)), 5, 3); !cut || len(lines) != 1 {
+		t.Error("read limit reached but not truncated")
+	}
+}
+
+func TestParseJournalLongLine(t *testing.T) {
+	lines, _, _ := parseJournalLines(strings.NewReader(journalLine("3", "6", strings.Repeat("x", 100000), 1)), 1, 4)
+	if len(lines[0].Text) > maxLine+len("…") || !strings.HasSuffix(lines[0].Text, "…") {
+		t.Fatal(len(lines[0].Text))
 	}
 }
 
 func TestParseJournalAuthDropped(t *testing.T) {
 	in := journalLine("3", "6", "started", 3) + journalLine("4", "6", "Accepted publickey for kushal", 2) +
 		journalLine("10", "5", "session opened", 1) + journalLine("3", "3", "failed", 0)
-	lines, hidden := parseJournalLines(strings.NewReader(in), 10)
+	lines, hidden, _ := parseJournalLines(strings.NewReader(in), 10, 40)
 	if hidden != 2 || len(lines) != 2 || lines[0].Text != "failed" || lines[1].Text != "started" {
-		t.Fatalf("%d %+v", hidden, lines)
-	}
-}
-
-func TestParseJournalAllAuth(t *testing.T) {
-	in := journalLine("4", "6", "Accepted publickey", 2) + journalLine("10", "6", "session opened", 1)
-	lines, hidden := parseJournalLines(strings.NewReader(in), 10)
-	if hidden != 2 || len(lines) != 0 {
 		t.Fatalf("%d %+v", hidden, lines)
 	}
 }

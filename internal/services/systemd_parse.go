@@ -23,8 +23,7 @@ const (
 	timerProps = "TimersCalendar,TimersMonotonic,LastTriggerUSec,NextElapseUSecRealtime,Unit"
 )
 
-// authNote reports journal lines dropped because they are login and
-// authentication records (syslog facilities auth and authpriv).
+// authNote reports dropped lines of facilities auth (4) and authpriv (10).
 const authNote = "%d lines hidden: login and authentication records"
 
 type listRow struct{ Name, Load, Active, Sub string }
@@ -167,14 +166,16 @@ func parseSystemdTime(v string) *time.Time {
 
 var priorities = [...]string{"emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"}
 
-// parseJournalLines reads `journalctl --reverse --output=json` and returns
-// the newest n lines, oldest first. Lines with facility auth (4) or
-// authpriv (10) are dropped; hidden counts those newer than the oldest
-// line returned.
-func parseJournalLines(r io.Reader, n int) (lines []LogLine, hidden int) {
+// parseJournalLines reads `journalctl --reverse --output=json
+// --lines=<limit>` and returns the newest n lines, oldest first. Lines
+// with facility auth (4) or authpriv (10) are dropped; hidden counts those
+// newer than the oldest line returned. truncated says older lines exist.
+func parseJournalLines(r io.Reader, n, limit int) (lines []LogLine, hidden int, truncated bool) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	entries := 0
 	for len(lines) < n && sc.Scan() {
+		entries++
 		var e struct {
 			Message  json.RawMessage `json:"MESSAGE"`
 			Priority string          `json:"PRIORITY"`
@@ -188,12 +189,13 @@ func parseJournalLines(r io.Reader, n int) (lines []LogLine, hidden int) {
 			hidden++
 			continue
 		}
-		l := LogLine{Text: journal.Message(e.Message), At: parseSystemdTime(e.TS)}
+		l := LogLine{Text: capLine(journal.Message(e.Message)), At: parseSystemdTime(e.TS)}
 		if p, err := strconv.Atoi(e.Priority); err == nil && p >= 0 && p < len(priorities) {
 			l.Level = priorities[p]
 		}
 		lines = append(lines, l)
 	}
+	truncated = entries >= limit || (len(lines) == n && sc.Scan())
 	slices.Reverse(lines)
-	return lines, hidden
+	return lines, hidden, truncated
 }

@@ -109,11 +109,19 @@ func TestServiceLogBadNameNotAuditedRaw(t *testing.T) {
 	h.api.HandleFunc("GET /api/system/services/{scope}/{name}/log", func(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, httpx.BadRequest("not a valid unit name"))
 	})
-	h.fails(t, "service_log", map[string]any{"name": "a;b", "scope": "system"}, "bad_request")
+	h.fails(t, "service_log", map[string]any{"name": "a;b", "scope": "system"}, "invalid_argument")
 	var target string
 	h.s.st.DB.QueryRow(`SELECT target FROM audit_log WHERE action = 'mcp.read' AND tool = 'service_log'`).Scan(&target)
 	if target != "service_log" {
 		t.Fatal(target)
+	}
+}
+
+// "." and ".." would make an unroutable path; they are refused up front.
+func TestServiceNameRefusedUpFront(t *testing.T) {
+	h := newReadHarness(t)
+	for _, name := range []string{".", "..", "a;b", ""} {
+		h.fails(t, "service_status", map[string]any{"name": name}, "invalid_argument")
 	}
 }
 

@@ -26,6 +26,24 @@ func TestLaunchdUserDomainFallback(t *testing.T) {
 	}
 }
 
+func TestLaunchdUserScopeUnavailable(t *testing.T) {
+	f := (&fakeRun{}).fail("launchctl print gui/501", "Bad request.").fail("launchctl print user/501", "Bad request.")
+	res, err := newTestLaunchd(f).List(t.Context(), ScopeUser, false, false)
+	if err != nil || len(res.Services) != 0 || len(res.Notes) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+func TestLaunchdLogLongLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.out")
+	os.WriteFile(path, []byte(strings.Repeat("y", 50000)+"\n"), 0o600)
+	print := fmt.Sprintf("gui/501/x = {\n\tstdout path = %s\n}\n", path)
+	res, _ := newTestLaunchd((&fakeRun{}).on("launchctl print gui/501/x", print)).Log(t.Context(), ScopeUser, "x", 3)
+	if len(res.Lines) != 1 || len(res.Lines[0].Text) > maxLine+len("…") {
+		t.Fatalf("%+v", res.Lines)
+	}
+}
+
 func TestLaunchdListHidesApple(t *testing.T) {
 	domain := string(fixture(t, "launchd", macOSVersion, "domain-gui.txt"))
 	f := (&fakeRun{}).on("launchctl print gui/501", domain)

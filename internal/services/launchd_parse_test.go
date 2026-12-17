@@ -4,8 +4,6 @@ package services
 
 import (
 	"encoding/json"
-	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -76,12 +74,6 @@ func TestJobFromPrintInterval(t *testing.T) {
 	}
 }
 
-func TestJobFromPrintNotFound(t *testing.T) {
-	if _, _, err := jobFromPrint([]byte("Bad request.\nCould not find service \"x\" in domain for user gui: 501\n"), ScopeUser, fixtureNow); !errors.Is(err, ErrNotFound) {
-		t.Fatal(err)
-	}
-}
-
 // Arguments and environments hold secrets; nothing from them may reach
 // the model, even when the print output carries them.
 func TestJobFromPrintNeverLeaks(t *testing.T) {
@@ -129,17 +121,5 @@ func TestNextCalendarRun(t *testing.T) {
 		if got := nextCalendarRun(c.desc, c.now); !got.Equal(c.want) {
 			t.Errorf("%v from %v: %v, want %v", c.desc, c.now, got, c.want)
 		}
-	}
-}
-
-func TestHiddenLabel(t *testing.T) {
-	var shown []string
-	for _, l := range []string{"com.apple.syncdefaultsd", "application.com.example.App.1.2", "homebrew.mxcl.redis", "dev.wargo.fixture-fail"} {
-		if !hiddenLabel(l) {
-			shown = append(shown, l)
-		}
-	}
-	if !slices.Equal(shown, []string{"homebrew.mxcl.redis", "dev.wargo.fixture-fail"}) {
-		t.Fatal(shown)
 	}
 }

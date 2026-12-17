@@ -5,8 +5,10 @@ package services
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/kushalpandya/wargo/internal/host"
 )
@@ -27,12 +29,35 @@ type Backend interface {
 // output. Tests replace it.
 type runner func(ctx context.Context, asUser bool, env []string, argv ...string) (stdout, stderr []byte, err error)
 
+// cmdTimeout bounds a host command: a wedged user bus or journal must not
+// hold a request.
+var cmdTimeout = 15 * time.Second
+
 func hostRunner(ctx context.Context, asUser bool, env []string, argv ...string) ([]byte, []byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, cmdTimeout)
+	defer cancel()
 	cmd := host.CommandOpts(ctx, host.Opts{AsUser: asUser, Env: env}, argv...)
+	cmd.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		err = fmt.Errorf("%s timed out after %s", argv[0], cmdTimeout)
+	}
 	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+// maxLine caps one log line, so a binary or noisy log cannot push a
+// response past what the MCP layer accepts.
+const maxLine = 4096
+
+// capLine returns s, cut to maxLine bytes with an ellipsis, as its own
+// string (not a view into a larger buffer).
+func capLine(s string) string {
+	if len(s) <= maxLine {
+		return strings.Clone(s)
+	}
+	return strings.ToValidUTF8(s[:maxLine], "") + "…"
 }
 
 // cmdEnv is the environment for a host command plus extra: the minimal
@@ -56,13 +81,4 @@ func scopes(s Scope) []Scope {
 		return []Scope{ScopeSystem, ScopeUser}
 	}
 	return []Scope{s}
-}
-
-// firstLine is the first line of a command's stderr, or err.
-func firstLine(stderr []byte, err error) string {
-	l, _, _ := strings.Cut(strings.TrimSpace(string(stderr)), "\n")
-	if l == "" && err != nil {
-		return err.Error()
-	}
-	return l
 }

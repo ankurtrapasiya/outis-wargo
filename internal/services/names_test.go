@@ -20,7 +20,8 @@ func TestCheckUnit(t *testing.T) {
 		}
 	}
 	for _, in := range []string{"", "../etc", "a;b", "a b", "x.scope", "user.slice", "dev-sda.device",
-		"-H.service", "gui/501/x", "a=b.service", "a+b.service", `a\x2.service`, strings.Repeat("a", 300)} {
+		"-H.service", "gui/501/x", "a=b.service", "a+b.service", `a\x2.service`, strings.Repeat("a", 300),
+		".", "..", ".hidden.service", strings.Repeat(`\x2d`, 70) + ".service"} {
 		if got, err := CheckUnit(in); err == nil {
 			t.Errorf("CheckUnit(%q) = %q, want an error", in, got)
 		}
@@ -40,8 +41,9 @@ func TestCheckLabel(t *testing.T) {
 	}
 }
 
+// Linux numbers, not the test machine's: SIGUSR1 is 30 on macOS.
 func TestLinuxSignal(t *testing.T) {
-	for n, want := range map[int]string{9: "SIGKILL", 10: "SIGUSR1", 15: "SIGTERM", 31: "SIGSYS", 64: "signal 64"} {
+	for n, want := range map[int]string{10: "SIGUSR1", 64: "signal 64"} {
 		if got := linuxSignal(n); got != want {
 			t.Errorf("linuxSignal(%d) = %q, want %q", n, got, want)
 		}

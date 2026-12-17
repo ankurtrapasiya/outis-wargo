@@ -21,14 +21,21 @@ func TestMessage(t *testing.T) {
 	}
 }
 
-func TestPermissionNote(t *testing.T) {
-	for stderr, limited := range map[string]bool{
-		"Hint: You are currently not seeing messages from other users and the system.\n": true,
-		"No journal files were opened due to insufficient permissions.\n":                true,
-		"": false, "Failed to add match 'x': Invalid argument\n": false,
+func TestAccessNote(t *testing.T) {
+	for _, c := range []struct {
+		stderr  string
+		limited bool
+		want    bool
+	}{
+		{"No journal files were opened due to insufficient permissions.\n", false, true},
+		{"Hint: You are currently not seeing messages from other users and the system.\n", false, true},
+		// journalctl often says nothing when it hides the system journal.
+		{"", true, true},
+		{"", false, false},
+		{"Failed to add match 'x': Invalid argument\n", false, false},
 	} {
-		if got := PermissionNote(stderr, "kushal"); (got != "") != limited || (limited && !strings.Contains(got, "kushal")) {
-			t.Errorf("%q: %q", stderr, got)
+		if got := AccessNote(c.stderr, "kushal", c.limited); (got != "") != c.want || (c.want && !strings.Contains(got, "kushal")) {
+			t.Errorf("%q %v: %q", c.stderr, c.limited, got)
 		}
 	}
 }

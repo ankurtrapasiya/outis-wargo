@@ -36,8 +36,8 @@ type ToolSpec struct {
 	Admin bool
 	// The tool's annotations.
 	ReadOnly, Destructive, Idempotent bool
-	// AuditInHandler read tools record their own mcp.read entry with
-	// auditReadTarget, naming what they read.
+	// AuditInHandler: the handler writes its own mcp.read entry with
+	// auditReadTarget, instead of addTool.
 	AuditInHandler bool
 	// Needs is a capability key ("plex"); the tool is hidden and refused
 	// while that capability is not available. "" if none.

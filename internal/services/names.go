@@ -30,7 +30,8 @@ func CheckUnit(name string) (string, error) {
 	if !strings.HasSuffix(name, ".service") && !strings.HasSuffix(name, ".timer") && !strings.HasSuffix(name, ".socket") {
 		name += ".service"
 	}
-	if strings.HasPrefix(name, "-") || !unitRe.MatchString(name) {
+	// systemd caps unit names at 255 bytes.
+	if len(name) > 255 || strings.HasPrefix(name, "-") || strings.HasPrefix(name, ".") || !unitRe.MatchString(name) {
 		return "", errors.New("not a valid unit name")
 	}
 	return name, nil

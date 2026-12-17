@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
 # Captures launchctl print output for the parser tests: capture-launchd.sh
 # <out-dir>. It loads four throwaway jobs into the user's GUI domain from a
 # temporary folder and removes them again.
