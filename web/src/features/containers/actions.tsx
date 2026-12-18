@@ -11,7 +11,7 @@ import { startSelfUpdate } from "./SelfUpdateDialog";
 import type { Container } from "./types";
 
 export type Action = "start" | "stop" | "restart" | "update";
-type Strategy = "auto" | "recreate" | "compose";
+export type Strategy = "auto" | "recreate" | "compose";
 
 const verbs: Record<Action, string> = { start: "Start", stop: "Stop", restart: "Restart", update: "Update" };
 const past: Record<Action, string> = { start: "Started", stop: "Stopped", restart: "Restarted", update: "Updated" };
@@ -29,7 +29,7 @@ function describe(action: Action, c: Container, selfUpdate: boolean): string {
 }
 
 /** State + dialogs for container actions. Render `element` once. */
-export function useContainerActions() {
+export function useContainerActions(opts?: { runUpdate?: (c: Container, strategy: Strategy) => void }) {
   const qc = useQueryClient();
   const allCaps = useCapabilities().data;
   const caps = allCaps?.docker;
@@ -85,7 +85,15 @@ export function useContainerActions() {
           confirmLabel={p.c.self ? (selfUpd ? (selfUpdate ? "Update Wargo" : "OK") : `${verbs[p.action]} Wargo`) : verbs[p.action]}
           danger={p.action === "stop" || (!!p.c.self && p.action === "restart")}
           loading={mut.isPending}
-          onConfirm={() => (selfUpd && !selfUpdate ? setPending(null) : mut.mutate(p))}
+          onConfirm={() => {
+            if (selfUpd && !selfUpdate) return setPending(null);
+            // The Updates page shows progress itself instead of opening JobDialog.
+            if (p.action === "update" && !p.c.self && opts?.runUpdate) {
+              setPending(null);
+              return opts.runUpdate(p.c, strategy);
+            }
+            mut.mutate(p);
+          }}
           description={describe(p.action, p.c, selfUpdate)}
         >
           {p.action === "update" && !p.c.self && (

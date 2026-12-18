@@ -10,6 +10,7 @@ import { pendingCount, useBrewStatus, usePkgStatus } from "./api";
 import { useContainers, useContainerUpdates } from "@/features/containers/api";
 import { ContainerUpdates } from "./ContainerUpdates";
 import { CheckButton } from "./shared";
+import { useContainerUpdateRun } from "./useContainerUpdateRun";
 import { useCheckAll, type CheckSource } from "./checkAll";
 import { SystemUpdates } from "./SystemUpdates";
 import { BrewUpdates } from "./BrewUpdates";
@@ -62,6 +63,8 @@ export default function UpdatesPage() {
   const containers = useContainers({ enabled: dockerOn });
   const updates = useContainerUpdates({ enabled: dockerOn });
   const checkAll = useCheckAll();
+  // Lives here so a run outlasts tab changes.
+  const run = useContainerUpdateRun();
 
   const tabs: TabDef[] = [];
   // Without Docker the containers tab only says so; keep it when it's the only tab.
@@ -81,6 +84,7 @@ export default function UpdatesPage() {
           listError={containers.error}
           updates={updates.data}
           updatesError={updates.error}
+          run={run}
         />
       ),
     });
@@ -110,8 +114,9 @@ export default function UpdatesPage() {
     });
   }
 
-  // Without a tab in the path, open the first one that has something to do.
-  const tab: Tab | undefined = tabs.find((t) => t.id === sub)?.id ?? (tabs.find((t) => (t.count ?? 0) > 0) ?? tabs[0])?.id;
+  // Without a tab in the path: the one with a run to show, else the first with something to do.
+  const first = (run.items && tabs.find((t) => t.id === "containers")) || tabs.find((t) => (t.count ?? 0) > 0) || tabs[0];
+  const tab: Tab | undefined = tabs.find((t) => t.id === sub)?.id ?? first?.id;
 
   // One check for every source; a source that's busy (installing, or
   // already checking) is left alone.

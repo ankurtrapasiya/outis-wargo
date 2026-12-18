@@ -12,6 +12,8 @@ import { ContainerIcon } from "@/features/containers/ContainerIcon";
 import { useContainerActions } from "@/features/containers/actions";
 import type { Container, UpdateCheck, UpdatesStatus } from "@/features/containers/types";
 import { BulkContainerUpdate } from "./BulkContainerUpdate";
+import { ContainerRunPanel } from "./ContainerRunPanel";
+import type { useContainerUpdateRun } from "./useContainerUpdateRun";
 import { Collapsible, SourceToolbar, UpdateAllButton, UpdateSummary } from "./shared";
 
 /** "6 h", "30 min", "1 day". */
@@ -163,14 +165,16 @@ export function ContainerUpdates({
   listError,
   updates,
   updatesError,
+  run,
 }: {
   docker?: Capabilities["docker"];
   list?: Container[];
   listError: unknown;
   updates?: UpdatesStatus;
   updatesError: unknown;
+  run: ReturnType<typeof useContainerUpdateRun>;
 }) {
-  const actions = useContainerActions();
+  const actions = useContainerActions({ runUpdate: (c, strategy) => void run.start([c], strategy) });
   const [bulk, setBulk] = useState(false);
   if (docker && !docker.available) {
     return (
@@ -215,10 +219,12 @@ export function ContainerUpdates({
         }
         actions={
           <>
-            {batch.length > 0 && <UpdateAllButton count={batch.length} disabled={checking} onClick={() => setBulk(true)} />}
+            {batch.length > 0 && <UpdateAllButton count={batch.length} disabled={checking || run.active} onClick={() => setBulk(true)} />}
           </>
         }
       />
+
+      {run.items && <ContainerRunPanel items={run.items} stopping={run.stopping} onStop={run.stop} onDismiss={run.dismiss} />}
 
       <Summary st={updates} checking={checking} stale={stale.length} current={current.length} errors={failed.length} total={list.length} />
 
@@ -247,7 +253,7 @@ export function ContainerUpdates({
           <ListHeader />
           <ul>
             {stale.map((c) => (
-              <StaleRow key={c.id} c={c} u={res[c.id]} onUpdate={() => actions.request("update", c)} busy={actions.busy === c.id} />
+              <StaleRow key={c.id} c={c} u={res[c.id]} onUpdate={() => actions.request("update", c)} busy={actions.busy === c.id || run.active} />
             ))}
           </ul>
           {stale.some((c) => res[c.id]?.error) && (
@@ -298,7 +304,15 @@ export function ContainerUpdates({
       )}
 
       {/* Wargo updates itself on its own (it restarts), never as part of a batch. */}
-      <BulkContainerUpdate open={bulk} containers={batch} onClose={() => setBulk(false)} />
+      <BulkContainerUpdate
+        open={bulk}
+        containers={batch}
+        onClose={() => setBulk(false)}
+        onConfirm={() => {
+          setBulk(false);
+          void run.start(batch);
+        }}
+      />
       {actions.element}
     </div>
   );
