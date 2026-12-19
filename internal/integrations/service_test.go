@@ -105,6 +105,8 @@ func newHarness(t *testing.T, cfg config.Config) *harness {
 	s.Prowlarr().Register(mux)
 	s.Transmission().Register(mux)
 	s.Plex().Register(mux)
+	s.Jellyfin().Register(mux)
+	s.Media().Register(mux)
 	return &harness{s: s, mux: mux, st: st}
 }
 

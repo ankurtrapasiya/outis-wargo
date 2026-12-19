@@ -120,6 +120,7 @@ type Discovery struct {
 	Prowlarr     []Candidate `json:"prowlarr"`
 	Transmission []Candidate `json:"transmission"`
 	Plex         []Candidate `json:"plex"`
+	Jellyfin     []Candidate `json:"jellyfin"`
 	// TransmissionFromProwlarr is the Transmission client configured in
 	// Prowlarr (when Prowlarr is configured and reachable).
 	TransmissionFromProwlarr *TransmissionHint `json:"transmissionFromProwlarr,omitempty"`
@@ -150,12 +151,28 @@ func isPlexServer(img string) bool {
 	return true
 }
 
+// jellyfinOthers are Jellyfin companion tools whose images contain
+// "jellyfin" but are not a server.
+var jellyfinOthers = []string{"jellyseerr", "jellystat", "jfa-go", "exporter", "jellyplex-watched", "jellyfin-vue", "jellyfin-ffmpeg"}
+
+func isJellyfinServer(img string) bool {
+	if !strings.Contains(img, "jellyfin") {
+		return false
+	}
+	for _, o := range jellyfinOthers {
+		if strings.Contains(img, o) {
+			return false
+		}
+	}
+	return true
+}
+
 // plexPrefs are where images keep Preferences.xml inside /config
 // (linuxserver, plexinc and hotio use the first).
 var plexPrefs = []string{filepath.Join("Library", "Application Support", "Plex Media Server", "Preferences.xml"), "Preferences.xml"}
 
-func discover(cs []dockerContainer) (prowlarr, transmission, plex []Candidate) {
-	prowlarr, transmission, plex = []Candidate{}, []Candidate{}, []Candidate{}
+func discover(cs []dockerContainer) (prowlarr, transmission, plex, jellyfin []Candidate) {
+	prowlarr, transmission, plex, jellyfin = []Candidate{}, []Candidate{}, []Candidate{}, []Candidate{}
 	for _, c := range cs {
 		img := strings.ToLower(c.Image)
 		switch {
@@ -181,6 +198,10 @@ func discover(cs []dockerContainer) (prowlarr, transmission, plex []Candidate) {
 				cand.setConfig(root, plexPrefs[max(i, 0)])
 			}
 			plex = append(plex, cand)
+		case isJellyfinServer(img):
+			// HTTP on 8096 only; the HTTPS port (8920) is ignored. There is
+			// no secret to import, so no config path.
+			jellyfin = append(jellyfin, candidate(c, cs, 8096, ""))
 		}
 	}
 	return

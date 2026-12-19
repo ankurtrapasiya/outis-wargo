@@ -89,7 +89,7 @@ func (c *Client) do(ctx context.Context, hc *http.Client, method, path string, q
 	}
 	res, err := hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("prowlarr: %w", stripURL(err))
+		return fmt.Errorf("prowlarr: %w", netx.StripURL(err))
 	}
 	defer netx.Drain(res)
 	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
@@ -134,15 +134,6 @@ func truncate(s string, n int) string {
 		return s[:n] + "…"
 	}
 	return s
-}
-
-// stripURL removes the request URL (which may carry query secrets) from net/http errors.
-func stripURL(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return ue.Err
-	}
-	return err
 }
 
 // Status is /api/v1/system/status.
@@ -375,7 +366,7 @@ func (c *Client) Fetch(ctx context.Context, link string) (*Fetched, error) {
 	req.Header.Set("X-Api-Key", c.APIKey)
 	res, err := c.Download.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("prowlarr: download failed: %w", stripURL(err))
+		return nil, fmt.Errorf("prowlarr: download failed: %w", netx.StripURL(err))
 	}
 	defer res.Body.Close()
 	switch {
@@ -394,7 +385,7 @@ func (c *Client) Fetch(ctx context.Context, link string) (*Fetched, error) {
 			return nil, torrent.ErrTooLarge
 		}
 		if err != nil {
-			return nil, fmt.Errorf("prowlarr: download failed: %w", stripURL(err))
+			return nil, fmt.Errorf("prowlarr: download failed: %w", netx.StripURL(err))
 		}
 		return &Fetched{Torrent: b}, nil
 	default:

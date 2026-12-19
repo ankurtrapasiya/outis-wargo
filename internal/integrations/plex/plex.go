@@ -58,15 +58,6 @@ var tokenRe = regexp.MustCompile(`(?i)(X-Plex-Token[=:]\s*)[^&\s"']+`)
 // URL, but a server error might echo it).
 func Redact(s string) string { return tokenRe.ReplaceAllString(s, "${1}[redacted]") }
 
-// stripURL removes the request URL from net/http errors.
-func stripURL(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return ue.Err
-	}
-	return err
-}
-
 // request sends GET path. query is already encoded; it may hold Plex
 // filters such as viewedAt>=N, which url.Values would escape.
 func (c *Client) request(ctx context.Context, path, query string, withToken bool, page *[2]int) (*http.Response, error) {
@@ -88,7 +79,7 @@ func (c *Client) request(ctx context.Context, path, query string, withToken bool
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("plex: %w", stripURL(err))
+		return nil, fmt.Errorf("plex: %w", netx.StripURL(err))
 	}
 	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
 		netx.Drain(res)
@@ -109,7 +100,7 @@ func (c *Client) get(ctx context.Context, path, query string, withToken bool, pa
 	defer netx.Drain(res)
 	b, err := netx.ReadLimited(res.Body, maxResponse)
 	if err != nil {
-		return fmt.Errorf("plex: %w", stripURL(err))
+		return fmt.Errorf("plex: %w", netx.StripURL(err))
 	}
 	if err := json.Unmarshal(b, out); err != nil {
 		return errors.New("plex: invalid response (is this a Plex Media Server?)")
@@ -393,9 +384,6 @@ func (c *Client) Accounts(ctx context.Context) (map[int64]string, error) {
 	return m, nil
 }
 
-// photoTypes are the image types passed on to the browser.
-var photoTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true, "image/gif": true}
-
 // Photo fetches a resized image of a library path (validated by the
 // caller) through Plex's photo transcoder.
 func (c *Client) Photo(ctx context.Context, path string, width, height int) ([]byte, string, error) {
@@ -408,13 +396,12 @@ func (c *Client) Photo(ctx context.Context, path string, width, height int) ([]b
 		return nil, "", err
 	}
 	defer netx.Drain(res)
-	ct := strings.ToLower(strings.TrimSpace(strings.Split(res.Header.Get("Content-Type"), ";")[0]))
-	if !photoTypes[ct] {
+	b, ct, err := netx.ReadImage(res, MaxPhoto)
+	switch {
+	case errors.Is(err, netx.ErrNotImage):
 		return nil, "", ErrNotImage
-	}
-	b, err := netx.ReadLimited(res.Body, MaxPhoto)
-	if err != nil {
-		return nil, "", fmt.Errorf("plex: %w", stripURL(err))
+	case err != nil:
+		return nil, "", fmt.Errorf("plex: %w", netx.StripURL(err))
 	}
 	return b, ct, nil
 }

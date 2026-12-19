@@ -33,10 +33,10 @@ func downloading(hash string, pct float64) Download {
 	return Download{Hash: hash, Name: "Torrent " + hash, Status: "downloading", Percent: pct, RateDown: 8.4e6, ETA: 3 * time.Minute}
 }
 
-func stream(session, user, rating, show string) Stream {
+func stream(session, user, item, show string) Stream {
 	return Stream{
-		SessionKey: session, User: user, RatingKey: rating, ShowKey: show,
-		Title: user + " is watching " + rating, Player: "Apple TV", State: "playing",
+		SessionKey: session, User: user, ItemKey: item, ShowKey: show,
+		Title: user + " is watching " + item, Player: "Apple TV", State: "playing",
 		ViewOffset: 10 * time.Minute, Duration: 40 * time.Minute,
 	}
 }
@@ -154,10 +154,11 @@ func TestStreamPauseResumeOnePush(t *testing.T) {
 	e := newTestCenter(t)
 	e.streams()
 	s := stream("s1", "alex", "ep4", "show")
+	s.Provider = "jellyfin"
 	e.streams(s)
 	s.State = "paused"
 	e.streams(s)
-	if a := e.snap(t).Active; len(a) != 1 || a[0].Detail != "Apple TV · Paused" {
+	if a := e.snap(t).Active; len(a) != 1 || a[0].Detail != "Jellyfin · Apple TV · Paused" {
 		t.Errorf("paused row = %+v", a)
 	}
 	s.State = "playing"
@@ -565,5 +566,93 @@ func TestEmptySessionKeysStaySeparate(t *testing.T) {
 	e.streams(a, c)
 	if s := e.snap(t); len(s.Active) != 2 {
 		t.Errorf("after sam stopped: active = %+v, want 2 rows", s.Active)
+	}
+}
+
+// The same user playing the same title on Plex and then on Jellyfin is two
+// streams: keys are namespaced by provider, and a stream without a session
+// or item key never takes another server's row.
+func TestSameStreamNeverCrossesProviders(t *testing.T) {
+	e := newTestCenter(t)
+	e.streams()
+	px := stream("plex:1", "alex", "plex:40", "plex:10")
+	px.Provider = "plex"
+	e.streams(px)
+	e.streams()
+	jf := stream("jellyfin:ab", "alex", "jellyfin:40", "jellyfin:10")
+	jf.Provider = "jellyfin"
+	jf.Title = px.Title
+	e.streams(jf)
+	if n := e.countPushes(StreamStarted); n != 2 {
+		t.Fatalf("stream pushes = %d, want 2 (one per server)", n)
+	}
+
+	e2 := newTestCenter(t)
+	e2.streams()
+	a := stream("", "alex", "", "")
+	a.Provider = "plex"
+	b := a
+	b.Provider = "jellyfin"
+	e2.streams(a, b)
+	if n := e2.countPushes(StreamStarted); n != 2 {
+		t.Fatalf("keyless stream pushes = %d, want 2", n)
+	}
+	if s := e2.snap(t); len(s.Active) != 2 {
+		t.Fatalf("active = %+v, want one row per server", s.Active)
+	}
+}
+
+// A provider's first list (it was failing or just switched on while
+// another was already reporting) is its baseline: shown, not pushed. Its
+// later new sessions push as usual.
+func TestQuietProviderBaseline(t *testing.T) {
+	e := newTestCenter(t)
+	px := stream("plex:1", "alex", "plex:40", "")
+	px.Provider = "plex"
+	e.streams(px)
+	jf := stream("jellyfin:a", "sam", "jellyfin:40", "")
+	jf.Provider = "jellyfin"
+	e.clock.advance(time.Second)
+	e.c.SetStreams(context.Background(), []Stream{px, jf}, "jellyfin")
+	if n := e.countPushes(StreamStarted); n != 0 {
+		t.Fatalf("pushes for a provider's first list = %d, want 0", n)
+	}
+	if s := e.snap(t); len(s.Active) != 2 {
+		t.Fatalf("active = %+v, want both rows", s.Active)
+	}
+	jf2 := stream("jellyfin:b", "kim", "jellyfin:50", "")
+	jf2.Provider = "jellyfin"
+	px2 := stream("plex:2", "lee", "plex:50", "")
+	px2.Provider = "plex"
+	e.streams(px, jf, jf2, px2)
+	if n := e.countPushes(StreamStarted); n != 2 {
+		t.Fatalf("pushes for later new sessions = %d, want 2", n)
+	}
+}
+
+// Jellyfin keys a stream by device and title: a new movie on the same
+// device pushes, the next episode of the same show on it carries on.
+func TestSameDeviceNewTitle(t *testing.T) {
+	e := newTestCenter(t)
+	e.streams()
+	jf := func(item, show string) Stream {
+		s := stream("jellyfin:dev1:"+item, "alex", "jellyfin:"+item, show)
+		s.Provider = "jellyfin"
+		return s
+	}
+	e.streams(jf("heat", ""))
+	e.streams(jf("dune", ""))
+	if n := e.countPushes(StreamStarted); n != 2 {
+		t.Fatalf("stream pushes = %d, want 2 (a new movie on the same device)", n)
+	}
+	e.streams()
+	e.streams(jf("ep1", "jellyfin:show"))
+	started := e.snap(t).Active[0].StartedAt
+	e.streams(jf("ep2", "jellyfin:show"))
+	if n := e.countPushes(StreamStarted); n != 3 {
+		t.Fatalf("stream pushes = %d, want 3 (autoplay does not push)", n)
+	}
+	if s := e.snap(t); len(s.Active) != 1 || !s.Active[0].StartedAt.Equal(started) {
+		t.Fatalf("active = %+v, want the first episode's start", s.Active)
 	}
 }

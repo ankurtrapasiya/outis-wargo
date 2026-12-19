@@ -7,8 +7,8 @@ import (
 	"github.com/kushalpandya/wargo/internal/server"
 )
 
-// One shared service backs three features so capabilities are reported
-// under "prowlarr", "transmission" and "plex".
+// One shared service backs five features so capabilities are reported
+// under "prowlarr", "transmission", "plex", "jellyfin" and "media".
 var torrentsSvc *integrations.Service
 
 func torrentsService(d *server.Deps) *integrations.Service {
@@ -28,5 +28,11 @@ func init() {
 	})
 	server.RegisterFeature(func(d *server.Deps) (server.Registrar, error) {
 		return torrentsService(d).Plex(), nil
+	})
+	server.RegisterFeature(func(d *server.Deps) (server.Registrar, error) {
+		return torrentsService(d).Jellyfin(), nil
+	})
+	server.RegisterFeature(func(d *server.Deps) (server.Registrar, error) {
+		return torrentsService(d).Media(), nil
 	})
 }

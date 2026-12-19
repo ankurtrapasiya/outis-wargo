@@ -18,7 +18,7 @@ export type Category =
 
 export type Mode = "off" | "app" | "push";
 
-/** Something happening now (a download, a Plex stream); it can't be cleared. */
+/** Something happening now (a download, a media stream); it can't be cleared. */
 export interface Active {
   id: string;
   category: Category;

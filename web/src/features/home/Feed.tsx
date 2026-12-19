@@ -25,11 +25,12 @@ import { useCapabilities } from "@/app/session";
 import { Card, CardHeader, IconChip, type Tint } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/misc";
 import { useTorrents } from "@/features/torrents/api";
-import { plexEpisode, plexLabel, plexThumb, usePlexActivity, type PlexItem } from "@/features/plex/api";
+import { mediaThumb, useMediaActivity, type MediaItem } from "@/features/media/api";
+import { addedDetail, groupWatched, mediaEpisode, mediaLabel, newestFirst, providerName, type Watched } from "@/features/media/labels";
 import type { AuditEntry } from "@/features/system/Audit";
 
 /*
- * Home's Activity card: recent history (Plex, installed updates, downloads, files), from data Wargo already has.
+ * Home's Activity card: recent history (media servers, installed updates, downloads, files), from data Wargo already has.
  * Live activity and problems live in the notifications panel.
  * It reuses the queries (and caches) of the pages it summarises, polled
  * gently (1 to 5 minutes), and adds no background work on the server.
@@ -92,7 +93,7 @@ function Section({ title, icon, tint, to, children }: { title: string; icon: Rea
 
 /**
  * Rows of a section, indented under its title with a guide line below the
- * section icon; with a title, a labelled group inside it (Plex: Now playing…).
+ * section icon; with a title, a labelled group inside it (Recently watched…).
  */
 function SubSection({ title, children }: { title?: string; children: ReactNode }) {
   return (
@@ -124,6 +125,11 @@ function Target({ to, href, className, children }: { to?: string; href?: string;
   return <div className={className}>{children}</div>;
 }
 
+/** Which media server a row came from; quiet, and only used when several are configured. */
+const ProviderTag = ({ id }: { id: string }) => (
+  <span className="ml-1.5 rounded border border-border px-1 text-2xs font-medium text-subtle">{providerName(id)}</span>
+);
+
 function Row({
   to,
   href,
@@ -132,6 +138,7 @@ function Row({
   title,
   detail,
   aside,
+  tag,
 }: {
   to?: string;
   href?: string;
@@ -140,6 +147,7 @@ function Row({
   title: ReactNode;
   detail?: ReactNode;
   aside?: ReactNode;
+  tag?: ReactNode;
 }) {
   return (
     <li>
@@ -156,7 +164,10 @@ function Row({
           </span>
         )}
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-ui text-fg">{title}</span>
+          <span className="block truncate text-ui text-fg">
+            {title}
+            {tag}
+          </span>
           {detail && <span className="block truncate text-xs text-muted">{detail}</span>}
         </span>
         {aside && <span className="num shrink-0 pt-0.5 text-xs text-subtle">{aside}</span>}
@@ -165,14 +176,14 @@ function Row({
   );
 }
 
-/** Small poster from Plex (proxied by Wargo), or an icon when there is none. */
-function Poster({ path, fallback }: { path?: string; fallback: ReactNode }) {
+/** Small poster from a media server (proxied by Wargo), or an icon when there is none. */
+function Poster({ provider, path, fallback }: { provider: string; path?: string; fallback: ReactNode }) {
   // Remember which path failed, so a new poster for the same row gets a fresh try.
   const [failed, setFailed] = useState<string>();
   if (!path || failed === path) return fallback;
   return (
     <img
-      src={plexThumb(path, 64)}
+      src={mediaThumb(provider, path, 64)}
       alt=""
       loading="lazy"
       decoding="async"
@@ -184,49 +195,29 @@ function Poster({ path, fallback }: { path?: string; fallback: ReactNode }) {
   );
 }
 
-const plexIcon = (type: string) => (type === "track" || type === "album" || type === "artist" ? <Music /> : type === "movie" ? <Clapperboard /> : <Tv />);
+const mediaIcon = (type: string) => (type === "track" || type === "album" || type === "artist" ? <Music /> : type === "movie" ? <Clapperboard /> : <Tv />);
 
-/** Recently watched, with back-to-back episodes of one show (same viewer) as one entry. */
-interface Watched {
-  item: PlexItem;
-  /** Episodes in this entry, newest first. */
-  episodes: PlexItem[];
-}
-
-function groupWatched(history: PlexItem[]): Watched[] {
-  const out: Watched[] = [];
-  for (const h of history) {
-    const prev = out[out.length - 1];
-    if (prev && h.type === "episode" && prev.item.type === "episode" && h.grandparentTitle && h.grandparentTitle === prev.item.grandparentTitle && h.user === prev.item.user) {
-      prev.episodes.push(h);
-    } else {
-      out.push({ item: h, episodes: [h] });
-    }
-  }
-  return out;
-}
-
-type Numbered = PlexItem & { parentIndex: number; index: number };
+type Numbered = MediaItem & { parentIndex: number; index: number };
 const byEpisode = (a: Numbered, b: Numbered) => a.parentIndex - b.parentIndex || a.index - b.index;
 
 /** First and last episode of an entry by season and number (not watch order); undefined without numbers. */
-function episodeRange(episodes: PlexItem[]): [Numbered, Numbered] | undefined {
+function episodeRange(episodes: MediaItem[]): [Numbered, Numbered] | undefined {
   const numbered = episodes.filter((e): e is Numbered => e.parentIndex != null && e.index != null).sort(byEpisode);
   return numbered.length ? [numbered[0], numbered[numbered.length - 1]] : undefined;
 }
 
 /** Distinct episodes in an entry: rewatching one episode counts once. */
-const distinctEpisodes = (episodes: PlexItem[]) => new Set(episodes.map((e) => plexEpisode(e) || e.key)).size;
+const distinctEpisodes = (episodes: MediaItem[]) => new Set(episodes.map((e) => mediaEpisode(e) || e.key)).size;
 
 function watchedTitle({ item, episodes }: Watched) {
-  if (episodes.length < 2) return plexLabel(item);
+  if (episodes.length < 2) return mediaLabel(item);
   const range = episodeRange(episodes);
-  if (!range) return item.grandparentTitle || plexLabel(item);
+  if (!range) return item.grandparentTitle || mediaLabel(item);
   const [first, last] = range;
-  if (byEpisode(first, last) === 0) return [item.grandparentTitle, plexEpisode(first)].filter(Boolean).join(" · ");
+  if (byEpisode(first, last) === 0) return [item.grandparentTitle, mediaEpisode(first)].filter(Boolean).join(" · ");
   // "S1 E1 to E3" within a season, "S1 E9 to S2 E1" across seasons.
-  const to = first.parentIndex === last.parentIndex ? `E${last.index}` : plexEpisode(last);
-  return [item.grandparentTitle, `${plexEpisode(first)} to ${to}`].filter(Boolean).join(" · ");
+  const to = first.parentIndex === last.parentIndex ? `E${last.index}` : mediaEpisode(last);
+  return [item.grandparentTitle, `${mediaEpisode(first)} to ${to}`].filter(Boolean).join(" · ");
 }
 
 function watchedDetail({ item: h, episodes }: Watched) {
@@ -236,31 +227,13 @@ function watchedDetail({ item: h, episodes }: Watched) {
   return [what, h.user ? `watched by ${h.user}` : "watched"].filter(Boolean).join(" · ");
 }
 
-function addedDetail(r: PlexItem) {
-  switch (r.type) {
-    case "movie":
-      return "Movie";
-    case "season":
-      return r.leafCount ? `New season · ${r.leafCount} episode${r.leafCount === 1 ? "" : "s"}` : "New season";
-    case "show":
-      return "New show";
-    case "episode":
-      return r.title ? `Episode · ${r.title}` : "Episode";
-    case "album":
-      return "Album";
-    case "track":
-      return "Track";
-  }
-  return r.type;
-}
-
 export const Feed = memo(function Feed() {
   const { data: caps } = useCapabilities();
   const torrentsOn = !!caps?.transmission?.available;
-  const plexOn = !!caps?.plex?.available;
+  const mediaOn = !!caps?.media?.available;
 
   const torrents = useTorrents({ enabled: torrentsOn, refetchInterval: 60_000 });
-  const plex = usePlexActivity({ enabled: plexOn });
+  const media = useMediaActivity({ enabled: mediaOn });
   const files = useQuery({
     queryKey: ["audit", "files"],
     queryFn: () => api.get<AuditEntry[]>(`/api/audit${qs({ prefix: "files.", limit: 40 })}`),
@@ -278,10 +251,15 @@ export const Feed = memo(function Feed() {
   const weekAgo = Date.now() - 7 * 86_400_000;
   const installed = (updateLog.data ?? []).filter((e) => new Date(e.ts).getTime() > weekAgo).slice(0, 5);
   const recentFiles = (files.data ?? []).filter((e) => e.result === "ok" && fileVerb[e.action]).slice(0, 6);
-  const plexData = plexOn ? plex.data : undefined;
-  const watched = groupWatched(plexData?.history ?? []).slice(0, 3);
-  const added = (plexData?.recent ?? []).slice(0, 4);
-  const plexLink = plexData?.webUrl;
+  const mediaData = mediaOn ? media.data : undefined;
+  // One section for every media server, its history and additions merged newest first.
+  // Configured, not available, so a server that is down does not change the tags.
+  const tagged = (caps?.media?.configured ?? []).length > 1;
+  const watched = groupWatched(newestFirst(mediaData?.history ?? [])).slice(0, 3);
+  const added = newestFirst(mediaData?.recent ?? []).slice(0, 4);
+  const hasMedia = watched.length > 0 || added.length > 0;
+  const tagOf = (item: MediaItem) => (tagged ? <ProviderTag id={item.provider} /> : undefined);
+  const linkOf = (item: MediaItem) => mediaData?.webUrls?.[item.provider];
 
   const sources: [string, UseQueryResult][] = [
     ["Updates", updateLog],
@@ -289,21 +267,23 @@ export const Feed = memo(function Feed() {
     ["Recent files", files],
   ];
   // isLoading is false for disabled queries, so this waits only for what can load.
-  // Plex is left out: a slow server should not hold the whole feed, so its
+  // Media servers are left out: a slow server should not hold the whole feed, so its
   // section simply appears once its data arrives.
   const loading = sources.some(([, q]) => q.isLoading);
   const failed = [...new Set(sources.filter(([, q]) => q.isError).map(([name]) => name))];
-  // A disabled query keeps its last isError, so Plex counts only while it is on.
-  // A partial Plex answer (one section failed) still counts as a failure.
-  if (plexOn && (plex.isError || (plexData?.errors && Object.keys(plexData.errors).length))) failed.push("Plex");
+  // A disabled query keeps its last isError, so media counts only while it is on.
+  if (mediaOn) {
+    if (media.isError) failed.push(...(caps?.media?.providers ?? []).map(providerName));
+    // A partial answer (a section of one server failed) still counts as a failure of that server.
+    else for (const id of new Set(Object.keys(mediaData?.errors ?? {}).map((k) => k.split(".")[0]))) failed.push(providerName(id));
+  }
   const quiet =
     !finished.length &&
     !installed.length &&
-    !watched.length &&
-    !added.length &&
+    !hasMedia &&
     !recentFiles.length &&
-    // Plex still loading: don't call it quiet before its section can show.
-    !(plexOn && plex.isLoading);
+    // Media still loading: don't call it quiet before its section can show.
+    !(mediaOn && media.isLoading);
 
   return (
     <Card className="flex h-full min-h-0 flex-col">
@@ -327,16 +307,17 @@ export const Feed = memo(function Feed() {
           </div>
         ) : (
           <div className="flex flex-col gap-2.5 p-3">
-            {(watched.length > 0 || added.length > 0) && (
-              <Section title="Plex" icon={<Clapperboard />} tint="butter">
+            {hasMedia && (
+              <Section title="Media" icon={<Clapperboard />} tint="butter">
                 {watched.length > 0 && (
                   <SubSection title="Recently watched">
                     {watched.map((w) => (
                       <Row
                         key={`${w.item.key}-${w.item.at}`}
-                        href={plexLink}
-                        icon={<Poster path={w.item.thumb} fallback={plexIcon(w.item.type)} />}
+                        href={linkOf(w.item)}
+                        icon={<Poster provider={w.item.provider} path={w.item.thumb} fallback={mediaIcon(w.item.type)} />}
                         title={watchedTitle(w)}
+                        tag={tagOf(w.item)}
                         detail={watchedDetail(w)}
                         aside={ago(w.item.at * 1000)}
                       />
@@ -346,7 +327,15 @@ export const Feed = memo(function Feed() {
                 {added.length > 0 && (
                   <SubSection title="Recently added">
                     {added.map((r) => (
-                      <Row key={`${r.key}-${r.at}`} href={plexLink} icon={<Poster path={r.thumb} fallback={plexIcon(r.type)} />} title={plexLabel(r)} detail={addedDetail(r)} aside={ago(r.at * 1000)} />
+                      <Row
+                        key={`${r.key}-${r.at}`}
+                        href={linkOf(r)}
+                        icon={<Poster provider={r.provider} path={r.thumb} fallback={mediaIcon(r.type)} />}
+                        title={mediaLabel(r)}
+                        tag={tagOf(r)}
+                        detail={addedDetail(r)}
+                        aside={ago(r.at * 1000)}
+                      />
                     ))}
                   </SubSection>
                 )}

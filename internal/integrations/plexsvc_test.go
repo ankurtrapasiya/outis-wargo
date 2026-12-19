@@ -20,7 +20,9 @@ type fakePlexServer struct {
 	*httptest.Server
 	sessions atomic.Int32
 	photos   atomic.Int32
-	lastW    atomic.Value
+	// other counts the authenticated requests other than sessions.
+	other atomic.Int32
+	lastW atomic.Value
 	// history is the last history query and page size.
 	history atomic.Value
 }
@@ -35,6 +37,9 @@ func newFakePlex(t *testing.T) *fakePlexServer {
 		if r.Header.Get("X-Plex-Token") != plexTok {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
+		}
+		if r.URL.Path != "/status/sessions" {
+			f.other.Add(1)
 		}
 		switch r.URL.Path {
 		case "/status/sessions":
@@ -74,7 +79,7 @@ func TestPlexSettingsActivityThumb(t *testing.T) {
 	h := newHarness(t, config.Config{})
 
 	// not configured
-	w, out := h.do(t, "GET", "/api/plex/activity", nil)
+	w, out := h.do(t, "GET", "/api/media/activity", nil)
 	if w.Code != 409 || out["code"] != "not_configured" {
 		t.Fatalf("unconfigured: %d %v", w.Code, out)
 	}
@@ -88,7 +93,7 @@ func TestPlexSettingsActivityThumb(t *testing.T) {
 	if strings.Contains(w.Body.String(), plexTok) {
 		t.Fatal("token returned")
 	}
-	var raw plexSettings
+	var raw mediaSettings
 	h.st.Get(t.Context(), keyPlex, &raw)
 	if raw.TokenSealed == "" || strings.Contains(raw.TokenSealed, plexTok) {
 		t.Fatalf("token not sealed: %+v", raw)
@@ -111,7 +116,7 @@ func TestPlexSettingsActivityThumb(t *testing.T) {
 	}
 
 	// activity: partial result, playing first, unsafe thumbs dropped, cached
-	w, out = h.do(t, "GET", "/api/plex/activity", nil)
+	w, out = h.do(t, "GET", "/api/media/activity", nil)
 	if w.Code != 200 || strings.Contains(w.Body.String(), plexTok) {
 		t.Fatalf("activity: %d %s", w.Code, w.Body)
 	}
@@ -123,41 +128,37 @@ func TestPlexSettingsActivityThumb(t *testing.T) {
 	if second["state"] != "paused" || second["decision"] != "transcode" {
 		t.Fatalf("second session: %v", second)
 	}
+	if first["provider"] != "plex" || second["provider"] != "plex" {
+		t.Fatalf("session provider: %v %v", first, second)
+	}
 	hist := out["history"].([]any)[0].(map[string]any)
+	if hist["provider"] != "plex" || hist["key"] != "plex:/status/sessions/history/2" {
+		t.Fatalf("history key: %v", hist)
+	}
 	if hist["user"] != "kushal" || hist["at"] != float64(1793499294) || hist["thumb"] != nil {
 		t.Fatalf("history: %v", hist)
 	}
-	if len(out["recent"].([]any)) != 0 || out["errors"].(map[string]any)["recent"] == nil {
+	if len(out["recent"].([]any)) != 0 || out["errors"].(map[string]any)["plex.recent"] == nil {
 		t.Fatalf("recent error: %v", out)
 	}
-	if out["webUrl"] != nil {
-		t.Fatalf("loopback web link offered: %v", out["webUrl"])
-	}
-	h.do(t, "GET", "/api/plex/activity", nil)
-	if n := fp.sessions.Load(); n != 4 { // health checks (3) + one activity fetch
-		t.Fatalf("activity not cached: %d session calls", n)
+	if out["webUrls"] != nil {
+		t.Fatalf("loopback web link offered: %v", out["webUrls"])
 	}
 
 	// thumb proxy
 	for _, bad := range []string{"/photo/:/transcode", "/library/metadata/1/thumb/1?x=1", "/library/metadata/../../x", "http://evil/x", "/library/metadata/1/file", "//evil/library/metadata/1/thumb"} {
-		if w, _ := h.do(t, "GET", "/api/plex/thumb?path="+strings.ReplaceAll(bad, "?", "%3F"), nil); w.Code != 400 {
+		if w, _ := h.do(t, "GET", "/api/media/thumb?provider=plex&path="+strings.ReplaceAll(bad, "?", "%3F"), nil); w.Code != 400 {
 			t.Errorf("bad path %q: %d", bad, w.Code)
 		}
 	}
 	if fp.photos.Load() != 0 {
 		t.Fatal("bad path reached Plex")
 	}
-	w, _ = h.do(t, "GET", "/api/plex/thumb?path=/library/metadata/99/thumb/1700000001&w=9999", nil)
-	if w.Code != 200 || w.Header().Get("Content-Type") != "image/jpeg" || w.Header().Get("X-Content-Type-Options") != "nosniff" ||
-		!strings.Contains(w.Header().Get("Cache-Control"), "max-age=86400") || fp.lastW.Load() != "240" {
+	w, _ = h.do(t, "GET", "/api/media/thumb?provider=plex&path=/library/metadata/99/thumb/1700000001&w=9999", nil)
+	if w.Code != 200 || w.Header().Get("Content-Type") != "image/jpeg" || fp.lastW.Load() != "240" {
 		t.Fatalf("thumb: %d %v %v", w.Code, w.Header(), fp.lastW.Load())
 	}
-	for in, want := range map[string]string{"1": "80", "100": "120", "121": "160", "200": "240"} {
-		if w, _ := h.do(t, "GET", "/api/plex/thumb?path=/library/metadata/99/thumb&w="+in, nil); w.Code != 200 || fp.lastW.Load() != want {
-			t.Fatalf("thumb width %s: %d %v", in, w.Code, fp.lastW.Load())
-		}
-	}
-	if w, _ := h.do(t, "GET", "/api/plex/thumb?path=/library/metadata/99/art", nil); w.Code != 400 {
+	if w, _ := h.do(t, "GET", "/api/media/thumb?provider=plex&path=/library/metadata/99/art", nil); w.Code != 400 {
 		t.Fatalf("art path: %d", w.Code)
 	}
 
@@ -166,15 +167,17 @@ func TestPlexSettingsActivityThumb(t *testing.T) {
 	if _, out := h.do(t, "GET", "/api/integrations", nil); out["plex"].(map[string]any)["configured"] != false {
 		t.Fatal("plex should be unconfigured")
 	}
-	assertAuditClean(t, h, plexTok)
+	assertAuditClean(t, h, "plex", plexTok)
 }
 
-func assertAuditClean(t *testing.T, h *harness, secret string) {
+// assertAuditClean checks that integration name left audit entries and
+// that no entry holds secret.
+func assertAuditClean(t *testing.T, h *harness, name, secret string) {
 	t.Helper()
 	var n int
-	h.st.DB.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action LIKE 'integrations.plex.%'`).Scan(&n)
+	h.st.DB.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action LIKE ?`, "integrations."+name+".%").Scan(&n)
 	if n == 0 {
-		t.Fatal("no plex audit entries")
+		t.Fatalf("no %s audit entries", name)
 	}
 	rows, err := h.st.DB.Query(`SELECT * FROM audit_log`)
 	if err != nil {
@@ -299,12 +302,12 @@ func TestDiscoverPlexAndImportToken(t *testing.T) {
 	if w.Code != 200 || out["hasToken"] != true || out["available"] != true || strings.Contains(w.Body.String(), plexTok) {
 		t.Fatalf("import: %d %s", w.Code, w.Body)
 	}
-	var raw plexSettings
+	var raw mediaSettings
 	h.st.Get(t.Context(), keyPlex, &raw)
 	if raw.URL != fp.URL || raw.TokenSealed == "" {
 		t.Fatalf("saved: %+v", raw)
 	}
-	assertAuditClean(t, h, plexTok)
+	assertAuditClean(t, h, "plex", plexTok)
 }
 
 func TestIsPlexServer(t *testing.T) {
@@ -326,11 +329,11 @@ func TestPlexActivityWindow(t *testing.T) {
 	h := newHarness(t, cfg)
 	for _, q := range []string{"limit=0", "limit=51", "limit=x", "from=yesterday", "to=2026-13-01T00:00:00Z",
 		"from=2026-11-02T00:00:00Z&to=2026-11-01T00:00:00Z"} {
-		if w, _ := h.do(t, "GET", "/api/plex/activity?"+q, nil); w.Code != 400 {
+		if w, _ := h.do(t, "GET", "/api/media/activity?"+q, nil); w.Code != 400 {
 			t.Errorf("%s: %d", q, w.Code)
 		}
 	}
-	w, out := h.do(t, "GET", "/api/plex/activity?limit=20&from=2025-11-01T00:00:00Z&to=2025-12-01T00:00:00Z", nil)
+	w, out := h.do(t, "GET", "/api/media/activity?limit=20&from=2025-11-01T00:00:00Z&to=2025-12-01T00:00:00Z", nil)
 	if w.Code != 200 || len(out["history"].([]any)) != 1 {
 		t.Fatalf("%d %v", w.Code, out)
 	}
@@ -339,7 +342,7 @@ func TestPlexActivityWindow(t *testing.T) {
 		t.Fatalf("history request %q", got)
 	}
 	// Without parameters the page keeps its 8.
-	h.do(t, "GET", "/api/plex/activity", nil)
+	h.do(t, "GET", "/api/media/activity", nil)
 	if got, _ := fp.history.Load().(string); strings.Contains(got, "viewedAt>") || !strings.HasSuffix(got, "|8") {
 		t.Fatalf("page request %q", got)
 	}

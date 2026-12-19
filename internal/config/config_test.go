@@ -82,6 +82,19 @@ func TestLoadEnvOverridesFile(t *testing.T) {
 	}
 }
 
+func TestLoadJellyfin(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.toml")
+	os.WriteFile(p, []byte("data_dir = \""+dir+"\"\n[integrations.jellyfin]\nurl = \"http://nas:8096\"\napi_key = \"0123456789abcdef0123456789abcdef\"\n"), 0o600)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Jellyfin{URL: "http://nas:8096", APIKey: "0123456789abcdef0123456789abcdef"}); c.Integrations.Jellyfin != want {
+		t.Fatalf("jellyfin %+v", c.Integrations.Jellyfin)
+	}
+}
+
 func fakeHost(t *testing.T) string {
 	t.Helper()
 	r := t.TempDir()

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Package integrations connects Wargo to Prowlarr (search), Transmission
-// (downloads) and Plex (what is playing). Settings live in the store with
-// secrets sealed.
+// (downloads) and Plex and Jellyfin (what is playing). Settings live in the
+// store with secrets sealed.
 package integrations
 
 import (
@@ -25,6 +25,7 @@ import (
 	"github.com/kushalpandya/wargo/internal/config"
 	"github.com/kushalpandya/wargo/internal/events"
 	"github.com/kushalpandya/wargo/internal/httpx"
+	"github.com/kushalpandya/wargo/internal/integrations/jellyfin"
 	"github.com/kushalpandya/wargo/internal/integrations/plex"
 	"github.com/kushalpandya/wargo/internal/integrations/prowlarr"
 	"github.com/kushalpandya/wargo/internal/integrations/transmission"
@@ -36,6 +37,7 @@ const (
 	keyProwlarr     = "integrations.prowlarr"
 	keyTransmission = "integrations.transmission"
 	keyPlex         = "integrations.plex"
+	keyJellyfin     = "integrations.jellyfin"
 	// keyTransmissionPrefs holds what the owner chose for Transmission,
 	// apart from how to reach it.
 	keyTransmissionPrefs = "integrations.transmission.prefs"
@@ -72,7 +74,7 @@ type health struct {
 	configKey string
 }
 
-// Service implements both integrations.
+// Service implements the integrations.
 type Service struct {
 	st     *store.Store
 	hub    *events.Hub
@@ -87,13 +89,20 @@ type Service struct {
 	tr transmissionSettings
 	// prefs is read by the poller and written by the settings handler.
 	prefs transmissionPrefs
-	px    plexSettings
+	px    mediaSettings
+	jf    mediaSettings
 	// trc is reused across calls so the session id survives.
 	trc    *transmission.Client
 	trcKey string
 
-	pwHealth, trHealth, pxHealth health
-	plexAct                      plexActivityCache
+	pwHealth, trHealth, pxHealth, jfHealth health
+	// plexProv and jellyfinProv are the media providers; mediaAct caches
+	// each provider's page activity.
+	plexProv     *plexProvider
+	jellyfinProv *jellyfinProvider
+	mediaAct     mediaCache
+	// testProviders replaces mediaProviders() in tests.
+	testProviders []mediaProvider
 
 	cache       *prowlarr.Cache
 	limiter     *limiter
@@ -139,6 +148,8 @@ func New(cfg config.Config, st *store.Store, hub *events.Hub, al *audit.Log) *Se
 		wake:        make(chan struct{}, 1),
 		native:      hostNative,
 	}
+	s.plexProv = &plexProvider{serverProvider: serverProvider{s, plexMedia}}
+	s.jellyfinProv = &jellyfinProvider{serverProvider: serverProvider{s, jellyfinMedia}}
 	if hub != nil {
 		hub.Sticky(Topic)
 	}
@@ -166,19 +177,8 @@ func New(cfg config.Config, st *store.Store, hub *events.Hub, al *audit.Log) *Se
 		slog.Warn("integrations: load transmission preferences", "err", err)
 		s.prefs = transmissionPrefs{}
 	}
-	if ok, err := st.Get(ctx, keyPlex, &s.px); err != nil {
-		slog.Warn("integrations: load plex settings", "err", err)
-	} else if !ok && cfg.Integrations.Plex.URL != "" {
-		if u, err := normalizeURL(cfg.Integrations.Plex.URL, ""); err == nil {
-			s.px.URL = u
-			if tok := strings.TrimSpace(cfg.Integrations.Plex.Token); plexTokenRe.MatchString(tok) {
-				s.px.TokenSealed, _ = st.Seal(tok)
-			} else if tok != "" {
-				slog.Warn("integrations: integrations.plex.token does not look like a Plex token; ignored")
-			}
-			_ = st.Set(ctx, keyPlex, s.px)
-		}
-	}
+	s.seedMedia(ctx, plexMedia, cfg.Integrations.Plex.URL, cfg.Integrations.Plex.Token, "token")
+	s.seedMedia(ctx, jellyfinMedia, cfg.Integrations.Jellyfin.URL, cfg.Integrations.Jellyfin.APIKey, "api_key")
 	return s
 }
 
@@ -329,7 +329,9 @@ func (s *Service) transmissionClient() *transmission.Client {
 	return s.trc
 }
 
-func errString(err error) string { return prowlarr.Redact(plex.Redact(err.Error())) }
+func errString(err error) string {
+	return prowlarr.Redact(plex.Redact(jellyfin.Redact(err.Error())))
+}
 
 // checkProwlarr probes a client: status + download clients.
 func checkProwlarr(ctx context.Context, c *prowlarr.Client) (version string, tc *prowlarr.TransmissionClient, err error) {
@@ -516,7 +518,8 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) error {
 	httpx.OK(w, map[string]any{
 		"prowlarr":     s.prowlarrStatus(r.Context(), force),
 		"transmission": s.transmissionStatus(r.Context(), force),
-		"plex":         s.plexStatus(r.Context(), force),
+		"plex":         s.mediaStatus(r.Context(), plexMedia, force),
+		"jellyfin":     s.mediaStatus(r.Context(), jellyfinMedia, force),
 	})
 	return nil
 }
@@ -632,8 +635,10 @@ func (s *Service) handlePutEnabled(w http.ResponseWriter, r *http.Request) error
 		key, u, label, flag, v = keyProwlarr, s.pw.URL, "Prowlarr", &s.pw.Disabled, &s.pw
 	case "transmission":
 		key, u, label, flag, v = keyTransmission, s.tr.URL, "Transmission", &s.tr.Disabled, &s.tr
-	case "plex":
-		key, u, label, flag, v = keyPlex, s.px.URL, "Plex", &s.px.Disabled, &s.px
+	case "plex", "jellyfin":
+		ms := mediaServerByID(name)
+		st := ms.field(s)
+		key, u, label, flag, v = ms.storeKey, st.URL, ms.name, &st.Disabled, st
 	default:
 		s.mu.Unlock()
 		return httpx.ErrNotFound
@@ -681,8 +686,8 @@ func (s *Service) writeStatus(w http.ResponseWriter, r *http.Request, name strin
 		httpx.OK(w, s.prowlarrStatus(r.Context(), true))
 	case "transmission":
 		httpx.OK(w, s.transmissionStatus(r.Context(), true))
-	case "plex":
-		httpx.OK(w, s.plexStatus(r.Context(), true))
+	case "plex", "jellyfin":
+		httpx.OK(w, s.mediaStatus(r.Context(), mediaServerByID(name), true))
 	default:
 		return httpx.ErrNotFound
 	}
@@ -772,8 +777,8 @@ func (s *Service) handleTest(w http.ResponseWriter, r *http.Request) error {
 			res.Version = sess.Version
 		}
 		httpx.OK(w, res)
-	case "plex":
-		return s.testPlex(ctx, w, r)
+	case "plex", "jellyfin":
+		return s.testMedia(ctx, mediaServerByID(r.PathValue("name")), w, r)
 	default:
 		return httpx.ErrNotFound
 	}
@@ -781,18 +786,18 @@ func (s *Service) handleTest(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Service) discover(ctx context.Context) *Discovery {
-	d := &Discovery{Prowlarr: []Candidate{}, Transmission: []Candidate{}, Plex: []Candidate{}}
+	d := &Discovery{Prowlarr: []Candidate{}, Transmission: []Candidate{}, Plex: []Candidate{}, Jellyfin: []Candidate{}}
 	cs, err := listContainers(ctx, s.socket)
 	if err != nil {
 		d.Docker.Error = err.Error()
 	} else {
 		d.Docker.Available = true
-		d.Prowlarr, d.Transmission, d.Plex = discover(cs)
+		d.Prowlarr, d.Transmission, d.Plex, d.Jellyfin = discover(cs)
 	}
 	locs, defaults := s.native()
-	have := slices.Concat(d.Prowlarr, d.Transmission, d.Plex)
-	p, t, x := nativeCandidates(ctx, locs, "127.0.0.1", defaults, have)
-	d.Prowlarr, d.Transmission, d.Plex = append(d.Prowlarr, p...), append(d.Transmission, t...), append(d.Plex, x...)
+	have := slices.Concat(d.Prowlarr, d.Transmission, d.Plex, d.Jellyfin)
+	p, t, x, j := nativeCandidates(ctx, locs, "127.0.0.1", defaults, have)
+	d.Prowlarr, d.Transmission, d.Plex, d.Jellyfin = append(d.Prowlarr, p...), append(d.Transmission, t...), append(d.Plex, x...), append(d.Jellyfin, j...)
 	return d
 }
 

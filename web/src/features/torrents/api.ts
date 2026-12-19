@@ -170,7 +170,7 @@ export interface TransmissionStatus {
   error?: string;
 }
 
-export interface PlexStatus {
+export interface MediaServerStatus {
   url: string;
   /** Switched on. Off keeps the saved settings but nothing connects. */
   enabled: boolean;
@@ -184,7 +184,8 @@ export interface PlexStatus {
 export interface IntegrationsStatus {
   prowlarr: ProwlarrStatus;
   transmission: TransmissionStatus;
-  plex: PlexStatus;
+  plex: MediaServerStatus;
+  jellyfin: MediaServerStatus;
 }
 
 export interface Candidate {
@@ -206,6 +207,7 @@ export interface Discovery {
   prowlarr: Candidate[];
   transmission: Candidate[];
   plex: Candidate[];
+  jellyfin: Candidate[];
   transmissionFromProwlarr?: {
     name: string;
     url: string;

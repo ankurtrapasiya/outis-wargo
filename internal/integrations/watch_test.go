@@ -5,6 +5,7 @@ package integrations
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,21 +51,21 @@ func TestToDownloads(t *testing.T) {
 }
 
 func TestToStreams(t *testing.T) {
-	ss := []PlexSession{
-		{SessionKey: "1", RatingKey: "40", ShowKey: "10", Type: "episode", Title: "Hello, Ms. Cobel",
+	ss := []MediaSession{
+		{Provider: "plex", SessionKey: "plex:1", ItemKey: "plex:40", ShowKey: "plex:10", Type: "episode", Title: "Hello, Ms. Cobel",
 			GrandparentTitle: "Severance", ParentIndex: 2, Index: 4, User: "Alex", Player: "Apple TV",
 			Product: "Plex for Apple TV", State: "paused", ViewOffset: 61000, Duration: 3000000},
-		{SessionKey: "2", RatingKey: "50", Type: "movie", Title: "Arrival", Year: 2016, Product: "Plex Web", State: "playing"},
-		{SessionKey: "3", RatingKey: "60", Type: "movie", Title: "Home Video", User: "Sam"},
-		{SessionKey: "4", RatingKey: "70", Type: "track", Title: "Song", User: "Sam", Player: "Phone"},
+		{Provider: "plex", SessionKey: "plex:2", ItemKey: "plex:50", Type: "movie", Title: "Arrival", Year: 2016, Product: "Plex Web", State: "playing"},
+		{Provider: "plex", SessionKey: "plex:3", ItemKey: "plex:60", Type: "movie", Title: "Home Video", User: "Sam"},
+		{Provider: "plex", SessionKey: "plex:4", ItemKey: "plex:70", Type: "track", Title: "Song", User: "Sam", Player: "Phone"},
 	}
 	got := toStreams(ss)
 	want := []notify.Stream{
-		{SessionKey: "1", User: "Alex", RatingKey: "40", ShowKey: "10", Title: "Alex is watching Severance S2 E4",
+		{Provider: "plex", SessionKey: "plex:1", User: "Alex", ItemKey: "plex:40", ShowKey: "plex:10", Title: "Alex is watching Severance S2 E4",
 			Player: "Apple TV", State: "paused", ViewOffset: 61 * time.Second, Duration: 50 * time.Minute},
-		{SessionKey: "2", RatingKey: "50", Title: "Arrival (2016)", Player: "Plex Web", State: "playing"},
-		{SessionKey: "3", User: "Sam", RatingKey: "60", Title: "Sam is watching Home Video"},
-		{SessionKey: "4", User: "Sam", RatingKey: "70", Title: "Sam is listening to Song", Player: "Phone"},
+		{Provider: "plex", SessionKey: "plex:2", ItemKey: "plex:50", Title: "Arrival (2016)", Player: "Plex Web", State: "playing"},
+		{Provider: "plex", SessionKey: "plex:3", User: "Sam", ItemKey: "plex:60", Title: "Sam is watching Home Video"},
+		{Provider: "plex", SessionKey: "plex:4", User: "Sam", ItemKey: "plex:70", Title: "Sam is listening to Song", Player: "Phone"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d streams, want %d", len(got), len(want))
@@ -77,26 +78,44 @@ func TestToStreams(t *testing.T) {
 }
 
 type fakeWatchSource struct {
-	pxOK    bool
-	stErr   error
-	stFetch int
+	configured bool
+	stErr      error
+	stFetch    int
+	// results is what fetchStreams returns (one configured provider with
+	// no streams when nil); stErr makes every provider fail.
+	results []providerStreams
 	// during runs inside fetchStreams, as if it happened mid-fetch.
 	during func()
 }
 
-func (f *fakeWatchSource) plexConfigured() bool { return f.pxOK }
-func (f *fakeWatchSource) fetchStreams(context.Context) ([]notify.Stream, error) {
+func (f *fakeWatchSource) streamsConfigured() bool { return f.configured }
+func (f *fakeWatchSource) fetchStreams(context.Context) []providerStreams {
 	f.stFetch++
 	if f.during != nil {
 		f.during()
 	}
-	return nil, f.stErr
+	res := f.results
+	if res == nil {
+		res = []providerStreams{{ID: "plex", Configured: true}}
+	}
+	out := make([]providerStreams, len(res))
+	for i, r := range res {
+		r.Configured = r.Configured && f.configured
+		if f.stErr != nil {
+			r.Err = f.stErr
+		}
+		out[i] = r
+	}
+	return out
 }
 
 type fakeWatchSink struct {
 	modes                 map[notify.Category]notify.Mode
 	setDls, setStream     int
 	resetDls, resetStream int
+	streams               []notify.Stream
+	// quiet is the providers whose list was a baseline in the last Set.
+	quiet string
 }
 
 func (f *fakeWatchSink) Mode(c notify.Category) notify.Mode {
@@ -106,57 +125,167 @@ func (f *fakeWatchSink) Mode(c notify.Category) notify.Mode {
 	return notify.ModePush
 }
 func (f *fakeWatchSink) SetDownloads(context.Context, []notify.Download) { f.setDls++ }
-func (f *fakeWatchSink) SetStreams(context.Context, []notify.Stream)     { f.setStream++ }
-func (f *fakeWatchSink) ResetDownloads()                                 { f.resetDls++ }
-func (f *fakeWatchSink) ResetStreams()                                   { f.resetStream++ }
+func (f *fakeWatchSink) SetStreams(_ context.Context, list []notify.Stream, quiet ...string) {
+	f.setStream++
+	f.streams = list
+	f.quiet = strings.Join(quiet, ",")
+}
+func (f *fakeWatchSink) ResetDownloads() { f.resetDls++ }
+func (f *fakeWatchSink) ResetStreams()   { f.resetStream++ }
 
 func TestWatchStreamsSkipsOnError(t *testing.T) {
 	ctx := context.Background()
-	src := &fakeWatchSource{pxOK: true, stErr: errors.New("boom")}
+	src := &fakeWatchSource{configured: true, stErr: errors.New("boom")}
 	dst := &fakeWatchSink{}
-	pollStreams(ctx, src, dst)
+	var m streamMerger
+	pollStreams(ctx, src, dst, &m)
 	if src.stFetch != 1 || dst.setStream != 0 {
 		t.Fatalf("after a failed fetch: fetches %d, Set %d; want 1, 0", src.stFetch, dst.setStream)
 	}
 	src.stErr = nil
-	pollStreams(ctx, src, dst)
+	pollStreams(ctx, src, dst, &m)
 	if dst.setStream != 1 {
 		t.Fatalf("Set calls after a good fetch = %d; want 1", dst.setStream)
 	}
 
-	// Category Off, or Plex not set up: no fetch.
+	// Category Off, or no media server set up: no fetch.
 	dst.modes = map[notify.Category]notify.Mode{notify.StreamStarted: notify.ModeOff}
-	pollStreams(ctx, src, dst)
+	pollStreams(ctx, src, dst, &m)
 	dst.modes[notify.StreamStarted] = notify.ModeApp
-	src.pxOK = false
-	pollStreams(ctx, src, dst)
+	src.configured = false
+	pollStreams(ctx, src, dst, &m)
 	if src.stFetch != 2 {
 		t.Fatalf("fetches while off or unconfigured = %d; want 2 in total", src.stFetch)
 	}
 }
 
-// A poll skipped because the category is Off or Plex is not set up makes
-// the next report a baseline; a failed fetch does not.
+// A poll skipped because the category is Off or no media server is set up
+// makes the next report a baseline; a failed fetch does not.
 func TestWatchStreamsSkipResetsBaseline(t *testing.T) {
 	ctx := context.Background()
-	src := &fakeWatchSource{pxOK: true, stErr: errors.New("boom")}
+	src := &fakeWatchSource{configured: true, stErr: errors.New("boom")}
 	dst := &fakeWatchSink{}
-	pollStreams(ctx, src, dst)
+	var m streamMerger
+	pollStreams(ctx, src, dst, &m)
 	src.stErr = nil
-	pollStreams(ctx, src, dst)
+	pollStreams(ctx, src, dst, &m)
 	if dst.resetStream != 0 {
 		t.Fatalf("resets while polling = %d; want 0", dst.resetStream)
 	}
 	dst.modes = map[notify.Category]notify.Mode{notify.StreamStarted: notify.ModeOff}
-	pollStreams(ctx, src, dst)
+	pollStreams(ctx, src, dst, &m)
 	if dst.resetStream != 1 {
 		t.Fatalf("resets while Off = %d; want 1", dst.resetStream)
 	}
 	dst.modes = nil
-	src.pxOK = false
-	pollStreams(ctx, src, dst)
+	src.configured = false
+	pollStreams(ctx, src, dst, &m)
 	if dst.resetStream != 2 {
 		t.Fatalf("resets while not set up = %d; want 2", dst.resetStream)
+	}
+}
+
+// With several providers, one failing still reports the others (the failed
+// one carried); every one failing reports nothing.
+func TestWatchStreamsMergesProviders(t *testing.T) {
+	ctx := context.Background()
+	src := &fakeWatchSource{configured: true, results: []providerStreams{
+		{ID: "plex", Configured: true, List: []notify.Stream{st("plex", "1")}},
+		{ID: "jellyfin", Configured: true, List: []notify.Stream{st("jellyfin", "1")}},
+	}}
+	dst := &fakeWatchSink{}
+	var m streamMerger
+	pollStreams(ctx, src, dst, &m)
+	if dst.setStream != 1 || sessionKeys(dst.streams) != "plex:1,jellyfin:1" {
+		t.Fatalf("Set %d with %s; want both providers", dst.setStream, sessionKeys(dst.streams))
+	}
+	src.results[0] = providerStreams{ID: "plex", Configured: true, List: []notify.Stream{st("plex", "2")}}
+	src.results[1] = providerStreams{ID: "jellyfin", Configured: true, Err: errors.New("boom")}
+	pollStreams(ctx, src, dst, &m)
+	if dst.setStream != 2 || sessionKeys(dst.streams) != "plex:2,jellyfin:1" {
+		t.Fatalf("Set %d with %s; want plex fresh and jellyfin carried", dst.setStream, sessionKeys(dst.streams))
+	}
+	src.results[0].Err = errors.New("boom")
+	pollStreams(ctx, src, dst, &m)
+	if dst.setStream != 2 {
+		t.Fatalf("Set calls when every provider failed = %d; want still 2", dst.setStream)
+	}
+	// Plex switched off while Jellyfin fails: Plex's streams end at once,
+	// Jellyfin's are carried.
+	src.results[0] = providerStreams{ID: "plex", Configured: false}
+	pollStreams(ctx, src, dst, &m)
+	if dst.setStream != 3 || sessionKeys(dst.streams) != "jellyfin:1" {
+		t.Fatalf("Set %d with %s; want only the carried jellyfin", dst.setStream, sessionKeys(dst.streams))
+	}
+	// Nothing left to end: no provider loading reports nothing again.
+	pollStreams(ctx, src, dst, &m)
+	if dst.setStream != 3 {
+		t.Fatalf("Set calls = %d; want still 3", dst.setStream)
+	}
+}
+
+// Each provider's first good list since it was switched on (or since the
+// watcher started or reset) is a baseline, even when another provider has
+// already reported.
+func TestWatchStreamsProviderBaseline(t *testing.T) {
+	ctx := context.Background()
+	plex := func() providerStreams {
+		return providerStreams{ID: "plex", Configured: true, List: []notify.Stream{st("plex", "1")}}
+	}
+	jf := func(keys ...string) providerStreams {
+		r := providerStreams{ID: "jellyfin", Configured: true}
+		for _, k := range keys {
+			r.List = append(r.List, st("jellyfin", k))
+		}
+		return r
+	}
+	src := &fakeWatchSource{configured: true, results: []providerStreams{plex(), {ID: "jellyfin", Configured: true, Err: errors.New("boom")}}}
+	dst := &fakeWatchSink{}
+	var m streamMerger
+	pollStreams(ctx, src, dst, &m)
+	if dst.quiet != "plex" {
+		t.Fatalf("first cycle quiet = %q; want plex", dst.quiet)
+	}
+	pollStreams(ctx, src, dst, &m)
+	if dst.quiet != "" {
+		t.Fatalf("plex again quiet = %q; want none", dst.quiet)
+	}
+	// Jellyfin loads after failing, with a session already playing.
+	src.results[1] = jf("1")
+	pollStreams(ctx, src, dst, &m)
+	if dst.quiet != "jellyfin" || sessionKeys(dst.streams) != "plex:1,jellyfin:1" {
+		t.Fatalf("jellyfin's first list: quiet %q, streams %s", dst.quiet, sessionKeys(dst.streams))
+	}
+	// A later new Jellyfin session is not a baseline.
+	src.results[1] = jf("1", "2")
+	pollStreams(ctx, src, dst, &m)
+	if dst.quiet != "" {
+		t.Fatalf("later jellyfin list quiet = %q; want none", dst.quiet)
+	}
+	// A failure inside the carry does not make the next list a baseline.
+	src.results[1] = providerStreams{ID: "jellyfin", Configured: true, Err: errors.New("boom")}
+	pollStreams(ctx, src, dst, &m)
+	src.results[1] = jf("1", "2")
+	pollStreams(ctx, src, dst, &m)
+	if dst.quiet != "" {
+		t.Fatalf("jellyfin back within the carry: quiet = %q; want none", dst.quiet)
+	}
+	// Disabled, then enabled again: a fresh baseline.
+	src.results[1] = providerStreams{ID: "jellyfin", Configured: false}
+	pollStreams(ctx, src, dst, &m)
+	src.results[1] = jf("1", "3")
+	pollStreams(ctx, src, dst, &m)
+	if dst.quiet != "jellyfin" {
+		t.Fatalf("re-enabled jellyfin quiet = %q; want jellyfin", dst.quiet)
+	}
+
+	// A baseline reset (category Off) makes every provider's next list one.
+	dst.modes = map[notify.Category]notify.Mode{notify.StreamStarted: notify.ModeOff}
+	pollStreams(ctx, src, dst, &m)
+	dst.modes = nil
+	pollStreams(ctx, src, dst, &m)
+	if dst.quiet != "plex,jellyfin" {
+		t.Fatalf("after a reset quiet = %q; want plex,jellyfin", dst.quiet)
 	}
 }
 

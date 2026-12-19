@@ -109,6 +109,7 @@ type Integrations struct {
 	Prowlarr     Prowlarr     `toml:"prowlarr"`
 	Transmission Transmission `toml:"transmission"`
 	Plex         Plex         `toml:"plex"`
+	Jellyfin     Jellyfin     `toml:"jellyfin"`
 }
 
 type Prowlarr struct {
@@ -125,6 +126,11 @@ type Transmission struct {
 type Plex struct {
 	URL   string `toml:"url"`
 	Token string `toml:"token"`
+}
+
+type Jellyfin struct {
+	URL    string `toml:"url"`
+	APIKey string `toml:"api_key"`
 }
 
 type Metrics struct {

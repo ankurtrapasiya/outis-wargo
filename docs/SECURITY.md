@@ -51,11 +51,11 @@ This section describes the native install. See
     background, daily by default. Change or turn them off in
     Settings → General;
   - launcher health checks and the integrations you set up (Prowlarr,
-    Transmission and Plex). Plex is only contacted at the address you
-    configure, read only: a health check about every 30 seconds while
-    Wargo is open in a browser, activity while Home's Activity card is open (at most
-    every 10 seconds, failures included), and posters (cached in the
-    browser for a day).
+    Transmission, Plex and Jellyfin). Plex and Jellyfin are only contacted at
+    the address you configure, read only: a health check about every 30
+    seconds while Wargo is open in a browser, activity while Home's Activity
+    card is open (at most every 10 seconds, failures included), and posters
+    (cached in the browser for a day).
 - **System Monitor → Events** reads the systemd journal on the server (as your
   account natively, as root in container mode), Docker's recent event
   history, and Wargo's own audit log. Nothing is sent anywhere.
@@ -273,8 +273,8 @@ differently from a native install:
 
 ## Integrations
 
-API keys, passwords and tokens (Prowlarr, Transmission, Plex) are stored
-encrypted with AES-256-GCM, using a key unique to each install in
+API keys, passwords and tokens (Prowlarr, Transmission, Plex, Jellyfin) are
+stored encrypted with AES-256-GCM, using a key unique to each install in
 `<data_dir>/secret.key` (readable only by Wargo), and are never sent to the
 browser or written to the audit log. Prowlarr download links contain the API
 key, so Wargo keeps them on the server and gives the browser only anonymous
@@ -287,8 +287,12 @@ container Wargo detected itself (Prowlarr's `config.xml`, Plex's
 `Preferences.xml` from its `/config` mount), as your account. Nothing below
 the mount's folder is followed if it is a symbolic link, neither the file
 nor any folder on the way (each is opened relative to the previous one, so
-it can't be swapped for a link in between). Plex posters are fetched by Wargo and only for Plex
-library image paths, so the browser never needs the Plex token.
+it can't be swapped for a link in between). Jellyfin has nothing to import:
+Wargo never reads a Jellyfin config file or database, and you paste its API
+key. The key travels only in the `Authorization: MediaBrowser Token="..."`
+header to the address you configured. Posters for Plex and Jellyfin are
+fetched by Wargo through `/api/media/thumb`, only for an allowlist of image
+paths, so the browser never needs either secret.
 
 ## macOS
 

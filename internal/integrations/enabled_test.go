@@ -8,13 +8,18 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kushalpandya/wargo/internal/audit"
 	"github.com/kushalpandya/wargo/internal/config"
+	"github.com/kushalpandya/wargo/internal/events"
+	"github.com/kushalpandya/wargo/internal/httpx"
 	"github.com/kushalpandya/wargo/internal/integrations/transmission/transmissiontest"
+	"github.com/kushalpandya/wargo/internal/store"
 )
 
 func setEnabled(t *testing.T, h *harness, name string, on bool) map[string]any {
@@ -148,37 +153,85 @@ func TestAutoRemoveOffWhileDisabled(t *testing.T) {
 	}
 }
 
-func TestPlexDisable(t *testing.T) {
-	fp := newFakePlex(t)
-	h := newHarness(t, config.Config{})
-	if w, _ := h.do(t, "PUT", "/api/integrations/plex", map[string]any{"url": fp.URL, "token": plexTok}); w.Code != 200 {
-		t.Fatalf("put: %d %s", w.Code, w.Body)
-	}
-	out := setEnabled(t, h, "plex", false)
-	if out["enabled"] != false || out["configured"] != true || out["hasToken"] != true || out["available"] != false {
-		t.Fatalf("disable answer %v", out)
-	}
-	if h.s.plexConfigured() {
-		t.Fatal("plex counts as configured while off")
-	}
-	if c := capability(t, h.s.Plex()); c["available"] != false || c["configured"] != false {
-		t.Fatalf("capabilities while off %v", c)
-	}
-	if w, out := h.do(t, "GET", "/api/plex/activity", nil); w.Code != 409 || out["code"] != "not_configured" {
-		t.Fatalf("activity while off: %d %v", w.Code, out)
-	}
-	if _, out := h.do(t, "POST", "/api/integrations/plex/test", nil); out["ok"] != true {
-		t.Fatalf("test while off: %v", out)
-	}
-	out = setEnabled(t, h, "plex", true)
-	if out["enabled"] != true || out["available"] != true {
-		t.Fatalf("enable answer %v", out)
-	}
-	if !h.s.plexConfigured() {
-		t.Fatal("plex not configured after enable")
-	}
-	if w, _ := h.do(t, "GET", "/api/plex/activity", nil); w.Code != 200 {
-		t.Fatalf("activity after enable: %d %s", w.Code, w.Body)
+// Switching a media server off keeps its settings but takes it out of the
+// capabilities and the activity feed; switching it on restores it.
+func TestMediaServerDisable(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		md   *mediaServer
+		caps func(*Service) interface {
+			Capabilities(context.Context) (string, any)
+		}
+		harness func(*testing.T) (*harness, string)
+	}{
+		{"plex", plexMedia, func(s *Service) interface {
+			Capabilities(context.Context) (string, any)
+		} {
+			return s.Plex()
+		}, func(t *testing.T) (*harness, string) {
+			fp := newFakePlex(t)
+			h := newHarness(t, config.Config{})
+			if w, _ := h.do(t, "PUT", "/api/integrations/plex", map[string]any{"url": fp.URL, "token": plexTok}); w.Code != 200 {
+				t.Fatalf("put: %d %s", w.Code, w.Body)
+			}
+			return h, fp.URL
+		}},
+		{"jellyfin", jellyfinMedia, func(s *Service) interface {
+			Capabilities(context.Context) (string, any)
+		} {
+			return s.Jellyfin()
+		}, func(t *testing.T) (*harness, string) {
+			f := newFakeJellyfin(t)
+			return jfHarness(t, f), f.URL
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, addr := c.harness(t)
+			activity := "/api/media/activity?provider=" + c.name
+			out := setEnabled(t, h, c.name, false)
+			if out["enabled"] != false || out["configured"] != true || out["hasToken"] != true || out["available"] != false {
+				t.Fatalf("disable answer %v", out)
+			}
+			if h.s.effectiveMedia(c.md).configured() {
+				t.Fatal("counts as configured while off")
+			}
+			var raw mediaSettings
+			h.st.Get(t.Context(), c.md.storeKey, &raw)
+			if !raw.Disabled || raw.URL != addr || raw.TokenSealed == "" {
+				t.Fatalf("stored while off %+v", raw)
+			}
+			if v := capability(t, c.caps(h.s)); v["available"] != false || v["configured"] != false {
+				t.Fatalf("capabilities while off %v", v)
+			}
+			if v := capability(t, h.s.Media()); v["available"] != false || len(v["providers"].([]string)) != 0 {
+				t.Fatalf("media capability while off %v", v)
+			}
+			if w, out := h.do(t, "GET", activity, nil); w.Code != 409 || out["code"] != "not_configured" {
+				t.Fatalf("activity while off: %d %v", w.Code, out)
+			}
+			if c.name == "jellyfin" {
+				if w, _ := h.do(t, "GET", "/api/media/thumb?provider=jellyfin&path=/Items/"+jfMovie+"/Images/Primary", nil); w.Code != 409 {
+					t.Fatalf("thumb while off: %d", w.Code)
+				}
+			}
+			if _, out := h.do(t, "POST", "/api/integrations/"+c.name+"/test", nil); out["ok"] != true {
+				t.Fatalf("test while off: %v", out)
+			}
+			// Saving while off keeps it off.
+			if _, out := h.do(t, "PUT", "/api/integrations/"+c.name, map[string]any{"url": addr}); out["enabled"] != false {
+				t.Fatalf("save switched it on: %v", out)
+			}
+			out = setEnabled(t, h, c.name, true)
+			if out["enabled"] != true || out["available"] != true {
+				t.Fatalf("enable answer %v", out)
+			}
+			if w, _ := h.do(t, "GET", activity, nil); w.Code != 200 {
+				t.Fatalf("activity after enable: %d %s", w.Code, w.Body)
+			}
+			if v := capability(t, h.s.Media()); v["available"] != true || !slices.Equal(v["providers"].([]string), []string{c.name}) {
+				t.Fatalf("media capability after enable %v", v)
+			}
+		})
 	}
 }
 
@@ -290,11 +343,65 @@ func TestEnabledNoOp(t *testing.T) {
 }
 
 func TestStreamsDroppedWhenDisabledMidFetch(t *testing.T) {
-	src := &fakeWatchSource{pxOK: true}
-	src.during = func() { src.pxOK = false }
+	src := &fakeWatchSource{configured: true}
+	src.during = func() { src.configured = false }
 	dst := &fakeWatchSink{}
-	pollStreams(context.Background(), src, dst)
+	var m streamMerger
+	pollStreams(context.Background(), src, dst, &m)
 	if dst.setStream != 0 || dst.resetStream != 1 {
 		t.Fatalf("Set %d, Reset %d; want 0, 1", dst.setStream, dst.resetStream)
+	}
+}
+
+// TestMediaSettingsStoredFormat pins the stored record: settings saved by an
+// older build must still load, and new saves must keep the same keys.
+func TestMediaSettingsStoredFormat(t *testing.T) {
+	for _, c := range []struct {
+		ms    *mediaServer
+		url   string
+		token string
+	}{
+		{plexMedia, "http://10.0.0.1:32400", plexTok},
+		{jellyfinMedia, "http://10.0.0.1:8096", jfKey},
+	} {
+		t.Run(c.ms.id, func(t *testing.T) {
+			st, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { st.Close() })
+			sealed, err := st.Seal(c.token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			legacy := map[string]any{"url": c.url, "tokenSealed": sealed, "disabled": true}
+			if err := st.Set(t.Context(), c.ms.storeKey, legacy); err != nil {
+				t.Fatal(err)
+			}
+			s := New(config.Config{}, st, events.NewHub(), audit.New(st, httpx.NewProxyTrust(nil)))
+			if got := s.savedMedia(c.ms); got.URL != c.url || got.TokenSealed != sealed || !got.Disabled {
+				t.Fatalf("legacy record loaded as %+v", got)
+			}
+
+			var fake string
+			if c.ms == plexMedia {
+				fake = newFakePlex(t).URL
+			} else {
+				fake = newFakeJellyfin(t).URL
+			}
+			h := newHarness(t, config.Config{})
+			if w, _ := h.do(t, "PUT", "/api/integrations/"+c.ms.id, map[string]any{"url": fake, "token": c.token}); w.Code != 200 {
+				t.Fatalf("put: %d %s", w.Code, w.Body)
+			}
+			var raw map[string]any
+			if ok, err := h.st.Get(t.Context(), c.ms.storeKey, &raw); err != nil || !ok {
+				t.Fatalf("stored record: %v %v", ok, err)
+			}
+			for _, k := range []string{"url", "tokenSealed"} {
+				if _, ok := raw[k]; !ok {
+					t.Errorf("stored record lacks %q: %v", k, raw)
+				}
+			}
+		})
 	}
 }

@@ -191,8 +191,8 @@ agents or one agent.
 ## Tools
 
 What an agent sees depends on its level and on what your host has: tools for
-Docker, Transmission, Prowlarr, Plex, package updates or Homebrew only appear
-when that feature is available. A higher level includes everything below it.
+Docker, Transmission, Prowlarr, Plex, Jellyfin, package updates or Homebrew
+only appear when that feature is available. A higher level includes everything below it.
 
 ### Read only
 
@@ -225,7 +225,9 @@ when that feature is available. A higher level includes everything below it.
 - `torrents`: what Transmission is downloading, active torrents first (50 by
   default, at most 200, with the total).
 - `torrent_search`: search Prowlarr for torrents.
-- `media_activity`: what Plex is playing, what was watched and what was added.
+- `media_activity`: what Plex and Jellyfin are playing, what was watched and
+  what was added. Takes an optional `provider` (`plex` or `jellyfin`) to ask
+  only one server.
 - `approval_status`: the state of the agent's own admin requests.
 
 The service tools never return a service's command line or environment, and

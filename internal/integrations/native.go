@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/kushalpandya/wargo/internal/host"
+	"github.com/kushalpandya/wargo/internal/integrations/jellyfin"
 	"github.com/kushalpandya/wargo/internal/netx"
 	"github.com/kushalpandya/wargo/internal/plist"
 )
@@ -30,7 +31,7 @@ import (
 // the import endpoint only accepts a path this list produced.
 
 // nativeApps are the apps Detect looks for on the host.
-var nativeApps = []string{"prowlarr", "transmission", "plex"}
+var nativeApps = []string{"prowlarr", "transmission", "plex", "jellyfin"}
 
 // transmissionRPC is Transmission's default RPC path.
 const transmissionRPC = "/transmission/rpc"
@@ -44,6 +45,8 @@ func defaultConf(app string) nativeConf {
 		return nativeConf{Port: 9091, RPCPath: transmissionRPC}
 	case "plex":
 		return nativeConf{Port: 32400}
+	case "jellyfin":
+		return nativeConf{Port: 8096}
 	}
 	return nativeConf{}
 }
@@ -205,6 +208,13 @@ func probeID(ctx context.Context, client *http.Client, app, url string) (bool, s
 			return false, ""
 		}
 		return true, mc.ID
+	case "jellyfin":
+		// Emby answers the same request on the same port; Identity
+		// requires the product name Jellyfin reports.
+		c := jellyfin.New(url, "")
+		c.HTTP = client
+		_, err := c.Identity(ctx)
+		return err == nil, ""
 	case "transmission":
 		res, _, ok := get(ctx, client, url)
 		return ok && (res.StatusCode == http.StatusConflict && res.Header.Get("X-Transmission-Session-Id") != "" ||
@@ -308,7 +318,7 @@ func configExists(l nativeLoc) bool {
 // have already has it. A config file whose app does not answer is listed
 // with a note. Prowlarr and Plex candidates carry their config file for
 // import.
-func nativeCandidates(ctx context.Context, locs []nativeLoc, hostIP string, defaults map[string]int, have []Candidate) (prowlarr, transmission, plex []Candidate) {
+func nativeCandidates(ctx context.Context, locs []nativeLoc, hostIP string, defaults map[string]int, have []Candidate) (prowlarr, transmission, plex, jellyfin []Candidate) {
 	taken := map[string]bool{}
 	for _, c := range have {
 		if c.URL != "" {
@@ -359,11 +369,11 @@ func nativeCandidates(ctx context.Context, locs []nativeLoc, hostIP string, defa
 	}
 	wg.Wait()
 
-	out := map[string]*[]Candidate{"prowlarr": &prowlarr, "transmission": &transmission, "plex": &plex}
+	out := map[string]*[]Candidate{"prowlarr": &prowlarr, "transmission": &transmission, "plex": &plex, "jellyfin": &jellyfin}
 	used := map[nativeLoc]bool{}
 	// emit adds a candidate for app; url is empty when nothing answered.
 	// Prowlarr and Plex carry their config file (readable or not) for
-	// import; Transmission has no secret to import.
+	// import; Transmission and Jellyfin have no secret to import.
 	emit := func(app, url, note string, l *nativeLoc, readable bool) {
 		c := Candidate{Source: "native", Container: "Native install", URL: url, Note: note}
 		if url != "" {
@@ -371,7 +381,7 @@ func nativeCandidates(ctx context.Context, locs []nativeLoc, hostIP string, defa
 		}
 		if l != nil {
 			used[*l] = true
-			if app != "transmission" {
+			if app != "transmission" && app != "jellyfin" {
 				c.setConfigKnown(l.Root, l.Rel, readable)
 			}
 		}

@@ -32,7 +32,7 @@ import { SettingRow, SettingsList } from "./shared";
 const categories: { id: Category; title: string; hint: string }[] = [
   { id: "download.started", title: "Download started", hint: "A torrent starts downloading." },
   { id: "download.finished", title: "Download finished", hint: "A torrent finishes downloading." },
-  { id: "stream.started", title: "Plex stream started", hint: "Someone starts watching something on Plex." },
+  { id: "stream.started", title: "Stream started", hint: "Someone starts watching something on Plex or Jellyfin." },
   { id: "container.unhealthy", title: "Container unhealthy", hint: "A container's health check starts failing." },
   { id: "container.failed", title: "Container stopped with an error", hint: "A container stops with an error or keeps restarting." },
   { id: "updates.found", title: "Updates found", hint: "A background check finds new updates to install." },

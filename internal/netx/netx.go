@@ -2,7 +2,8 @@
 
 // Package netx holds small HTTP client helpers shared by features that talk
 // to user-configured or third-party web services (launcher icons and health
-// checks, Prowlarr, Transmission): bounded body reads and redirect policies.
+// checks, Prowlarr, Transmission, Plex, Jellyfin): bounded body reads,
+// redirect policies and error cleanup.
 package netx
 
 import (
@@ -10,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -28,6 +30,38 @@ func ReadLimited(r io.Reader, max int64) ([]byte, error) {
 		return nil, ErrTooLarge
 	}
 	return b, nil
+}
+
+// StripURL removes the request URL (which may carry query secrets) from
+// net/http errors.
+func StripURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
+// ErrNotImage is returned by ReadImage for a type not passed on to the
+// browser.
+var ErrNotImage = errors.New("not an image")
+
+// imageTypes are the image types passed on to the browser.
+var imageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true, "image/gif": true}
+
+// ReadImage reads an image reply of at most max bytes and returns it with
+// its content type (parameters dropped). Another type is ErrNotImage. The
+// caller closes the body.
+func ReadImage(res *http.Response, max int64) ([]byte, string, error) {
+	ct := strings.ToLower(strings.TrimSpace(strings.Split(res.Header.Get("Content-Type"), ";")[0]))
+	if !imageTypes[ct] {
+		return nil, "", ErrNotImage
+	}
+	b, err := ReadLimited(res.Body, max)
+	if err != nil {
+		return nil, "", err
+	}
+	return b, ct, nil
 }
 
 // Drain discards up to 64 KiB of the body (so the connection can be

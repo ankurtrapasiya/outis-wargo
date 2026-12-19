@@ -70,6 +70,9 @@ export interface Capabilities {
   prowlarr?: { available: boolean; configured: boolean; hasTransmissionClient: boolean; version?: string; error?: string };
   transmission?: { available: boolean; configured: boolean; version?: string; error?: string; removeFinished?: boolean };
   plex?: { available: boolean; configured: boolean; version?: string; error?: string };
+  jellyfin?: { available: boolean; configured: boolean; version?: string; error?: string };
+  /** Media servers combined: available when any configured one answers; providers lists those that answer, configured those set up. */
+  media?: { available: boolean; providers: string[]; configured: string[] };
   /** supported: false where OS updates don't exist (macOS). */
   pkg?: { backend?: string; available: boolean; distro?: string; supported?: boolean };
   /** Homebrew updates; available when an installation was found (macOS and Linux, not in container mode). */

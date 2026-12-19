@@ -23,8 +23,12 @@ var redactRules = []struct {
 	{regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@"']+:[^/\s@"']+@`), "${1}" + redacted + "@"},
 	// Secret-looking query, form and command-line values (--password=x).
 	{regexp.MustCompile(`(?i)((?:^|[?&;\s"'-])(?:x-plex-token|access_token|refresh_token|token|api_?key|apikey|password|passwd|pass|secret|client_secret)=)[^&\s"']+`), "${1}" + redacted},
-	// Authorization headers and bearer tokens.
-	{regexp.MustCompile(`(?i)(authorization:\s*)[^\r\n"]+`), "${1}" + redacted},
+	// Authorization headers, quoted parameters included (Jellyfin's
+	// MediaBrowser Token="...").
+	{regexp.MustCompile(`(?i)(authorization:\s*)(?:[^\r\n"]|"[^\r\n"]*"?)+`), "${1}" + redacted},
+	// Quoted token parameters outside a header (MediaBrowser Token="...").
+	{regexp.MustCompile(`(?i)(\btoken\s*=\s*")[^"\r\n]+`), "${1}" + redacted},
+	// Bearer tokens.
 	{regexp.MustCompile(`(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]+`), "${1}" + redacted},
 	// Header-style API keys.
 	{regexp.MustCompile(`(?i)\b(x-(?:api-key|plex-token|transmission-session-id):\s*)[^\s"]+`), "${1}" + redacted},

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -37,10 +38,14 @@ type Download struct {
 	Added time.Time
 }
 
-// Stream is one Plex playback session.
+// Stream is one playback session on a media server.
 type Stream struct {
-	SessionKey, User, RatingKey string
-	// ShowKey is the Plex grandparent rating key, empty for movies.
+	// Provider is the media server ("plex"). SessionKey, ItemKey and
+	// ShowKey are namespaced by it ("plex:123"), so they never match a
+	// stream on another server.
+	Provider                  string
+	SessionKey, User, ItemKey string
+	// ShowKey is the show's item key, empty for movies.
 	ShowKey string
 	// Title is the row and push text ("Alex is watching Severance S2 E4").
 	Title, Player, State string
@@ -208,10 +213,12 @@ func (c *Center) ResetStreams() {
 	c.mu.Unlock()
 }
 
-// SetStreams replaces the list of Plex sessions. The first call after New
-// is the baseline: it is shown but nothing is pushed. Don't call it when
-// the fetch failed. Calls must be serialized (one poller goroutine).
-func (c *Center) SetStreams(ctx context.Context, list []Stream) {
+// SetStreams replaces the list of media sessions, every server's in one
+// list. The first call after New is the baseline: it is shown but nothing
+// is pushed. So are the streams of the quiet providers, whose lists are
+// their first (the server was failing or just switched on). Don't call it
+// when the fetch failed. Calls must be serialized (one poller goroutine).
+func (c *Center) SetStreams(ctx context.Context, list []Stream, quiet ...string) {
 	list = withSessionKeys(list)
 	c.mu.Lock()
 	l := &c.live
@@ -252,7 +259,7 @@ func (c *Center) SetStreams(ctx context.Context, list []Stream) {
 				// The same stream carrying on: keep when it started.
 				cur.startedAt = l.ended[i].startedAt
 				l.ended = append(l.ended[:i], l.ended[i+1:]...)
-			} else if !baseline {
+			} else if !baseline && !slices.Contains(quiet, s.Provider) {
 				raises = append(raises, Occurrence{Category: StreamStarted, Key: s.SessionKey,
 					Title: s.Title, Body: s.Player, Link: streamsLink, Live: true})
 			}
@@ -277,19 +284,19 @@ func (c *Center) SetStreams(ctx context.Context, list []Stream) {
 	}
 }
 
-// withSessionKeys gives each stream without a Plex session key a key of
-// its own, from its user and what it plays (or its player), so sessions
-// without one do not collapse into a single row. It copies list rather
-// than change the caller's.
+// withSessionKeys gives each stream without a session key one of its
+// own, from its server, its user and what it plays (or its player), so
+// such sessions do not collapse into one row. It copies list rather than
+// change the caller's.
 func withSessionKeys(list []Stream) []Stream {
 	out := make([]Stream, len(list))
 	for i, s := range list {
 		if s.SessionKey == "" {
-			what := s.RatingKey
+			what := s.ItemKey
 			if what == "" {
 				what = s.Player
 			}
-			s.SessionKey = "anon:" + s.User + ":" + what
+			s.SessionKey = "anon:" + s.Provider + ":" + s.User + ":" + what
 		}
 		out[i] = s
 	}
@@ -297,18 +304,18 @@ func withSessionKeys(list []Stream) []Stream {
 }
 
 // matchEnded finds a recently ended stream that s carries on: the same
-// session, or the same user playing the same title or the same show. A
-// stream without a user only matches its own session.
+// session, or the same user playing the same title or the same show on the
+// same server. A stream without a user only matches its own session.
 func (l *liveState) matchEnded(s Stream) int {
 	for i, e := range l.ended {
 		p := e.s
 		if p.SessionKey == s.SessionKey {
 			return i
 		}
-		if s.User == "" || p.User != s.User {
+		if s.User == "" || p.User != s.User || p.Provider != s.Provider {
 			continue
 		}
-		if (s.RatingKey != "" && p.RatingKey == s.RatingKey) || (s.ShowKey != "" && p.ShowKey == s.ShowKey) {
+		if (s.ItemKey != "" && p.ItemKey == s.ItemKey) || (s.ShowKey != "" && p.ShowKey == s.ShowKey) {
 			return i
 		}
 	}
@@ -346,17 +353,23 @@ func downloadDetail(d Download) string {
 	return strings.Join(parts, " · ")
 }
 
-// streamDetail reads like "Apple TV · Paused".
+// streamDetail reads like "Jellyfin · Apple TV · Paused": the media
+// server, the player and the state.
 func streamDetail(s Stream) string {
 	var parts []string
+	if s.Provider != "" {
+		parts = append(parts, capitalize(s.Provider))
+	}
 	if s.Player != "" {
 		parts = append(parts, s.Player)
 	}
 	if s.State != "" {
-		parts = append(parts, strings.ToUpper(s.State[:1])+s.State[1:])
+		parts = append(parts, capitalize(s.State))
 	}
 	return strings.Join(parts, " · ")
 }
+
+func capitalize(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
 func formatRate(bps float64) string {
 	units := []string{"B/s", "KB/s", "MB/s", "GB/s"}

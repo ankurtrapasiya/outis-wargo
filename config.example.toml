@@ -87,6 +87,10 @@ history = "10m"
 # [integrations.plex]
 # url = "http://127.0.0.1:32400"
 # token = ""
+#
+# [integrations.jellyfin]
+# url = "http://127.0.0.1:8096"
+# api_key = ""
 
 # NEVER enable in production. Skips login; only honoured on loopback.
 # [dev]

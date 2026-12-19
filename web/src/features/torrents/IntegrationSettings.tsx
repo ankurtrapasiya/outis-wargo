@@ -10,6 +10,7 @@ import { SettingsStack } from "@/features/settings/shared";
 import prowlarrLogo from "./logos/prowlarr.svg";
 import transmissionLogo from "./logos/transmission.svg";
 import plexLogo from "./logos/plex.svg";
+import jellyfinLogo from "./logos/jellyfin.svg";
 import { Button, IconButton } from "@/components/ui/button";
 import { FormField, Input } from "@/components/ui/form";
 import { Badge, Notice, Skeleton, Spinner } from "@/components/ui/misc";
@@ -19,6 +20,7 @@ import {
   type Candidate,
   type Discovery,
   type IntegrationsStatus,
+  type MediaServerStatus,
   type TestResult,
 } from "./api";
 import { RemoveFinishedSwitch } from "./RemoveFinished";
@@ -47,7 +49,7 @@ function useInvalidate() {
   };
 }
 
-type IntegrationName = "prowlarr" | "transmission" | "plex";
+type IntegrationName = "prowlarr" | "transmission" | "plex" | "jellyfin";
 
 /**
  * Header switch for one integration. `open` is whether the card shows its
@@ -77,13 +79,14 @@ function useEnabledToggle<N extends IntegrationName>(name: N, label: string, s: 
   return { open, toggle: { label: `Use ${label}`, checked: open, onChange } satisfies HeaderToggle };
 }
 
-/** Prowlarr, Transmission and Plex connection settings (used by Settings → Integrations). */
+/** Prowlarr, Transmission, Plex and Jellyfin connection settings (used by Settings → Integrations). */
 export default function IntegrationSettings() {
   const status = useStatus();
   if (status.isLoading) {
     return (
       <SettingsStack>
         <Skeleton className="h-64" />
+        <Skeleton className="h-56" />
         <Skeleton className="h-56" />
         <Skeleton className="h-56" />
       </SettingsStack>
@@ -95,6 +98,7 @@ export default function IntegrationSettings() {
       <ProwlarrCard status={status.data} />
       <TransmissionCard status={status.data} />
       <PlexCard status={status.data} />
+      <JellyfinCard status={status.data} />
     </SettingsStack>
   );
 }
@@ -521,11 +525,28 @@ function TransmissionCard({ status }: { status: IntegrationsStatus }) {
   );
 }
 
-function PlexCard({ status }: { status: IntegrationsStatus }) {
+type MediaServerProps = {
+  status: IntegrationsStatus;
+  provider: "plex" | "jellyfin";
+  name: string;
+  logo: string;
+  /** The secret's field label ("Token", "API key") and the hint under it, with and without one saved. */
+  secretLabel: string;
+  hint: { saved: string; empty: string };
+  placeholder: string;
+  urlExample: string;
+  /** Plex only: the token can be read from a detected container's config file. */
+  tokenImport?: { what: string; label: string };
+};
+
+/** One media server (Plex, Jellyfin): connection settings, Detect, test and the on/off switch. */
+function MediaServerCard({
+  status, provider, name, logo, secretLabel, hint, placeholder, urlExample, tokenImport,
+}: MediaServerProps) {
   const discover = useDiscover();
-  const p = status.plex;
+  const p: MediaServerStatus = status[provider];
   const invalidate = useInvalidate();
-  const { open, toggle } = useEnabledToggle("plex", "Plex", p);
+  const { open, toggle } = useEnabledToggle(provider, name, p);
   const ids = { url: useId(), token: useId() };
   const [url, setUrl] = useState(p.url);
   const [token, setToken] = useState("");
@@ -534,25 +555,25 @@ function PlexCard({ status }: { status: IntegrationsStatus }) {
 
   // As above: the token is read from state, never kept as a mutation variable.
   const save = useMutation({
-    mutationFn: (body: { url: string; withToken?: boolean }) => api.put("/api/integrations/plex", { url: body.url, token: body.withToken ? token || undefined : undefined }),
+    mutationFn: (body: { url: string; withToken?: boolean }) => api.put(`/api/integrations/${provider}`, { url: body.url, token: body.withToken ? token || undefined : undefined }),
     onSuccess: () => {
       setToken("");
       invalidate();
-      toast.ok("Plex settings saved");
+      toast.ok(`${name} settings saved`);
     },
     onError: (e) => toast.error("Could not save", errorMessage(e)),
   });
   const runTest = useMutation({
-    mutationFn: () => api.post<TestResult>("/api/integrations/plex/test", { url, token: token || undefined }),
+    mutationFn: () => api.post<TestResult>(`/api/integrations/${provider}/test`, { url, token: token || undefined }),
     onSuccess: setTest,
     onError: (e) => setTest({ ok: false, error: errorMessage(e) }),
   });
   const importToken = useMutation({
-    mutationFn: (c: Candidate) => api.post("/api/integrations/plex/import-token", { configPath: c.configPath, url: url || c.url }),
+    mutationFn: (c: Candidate) => api.post(`/api/integrations/${provider}/import-token`, { configPath: c.configPath, url: url || c.url }),
     onSuccess: () => {
       invalidate();
       setTest(null);
-      toast.ok("Token imported", "Plex is now connected.");
+      toast.ok("Token imported", `${name} is now connected.`);
     },
     onError: (e) => toast.error("Could not import the token", errorMessage(e)),
   });
@@ -561,13 +582,13 @@ function PlexCard({ status }: { status: IntegrationsStatus }) {
     e.preventDefault();
     save.mutate({ url, withToken: true });
   };
-  const candidates = discover.data?.plex ?? [];
+  const candidates = discover.data?.[provider] ?? [];
 
   return (
     <Card>
       <CardHeader
-        title="Plex"
-        icon={<Logo src={plexLogo} />}
+        title={name}
+        icon={<Logo src={logo} />}
         meta={open ? undefined : "Now playing and recently added on Home"}
         badge={open && <StatusPill {...p} />}
         actions={open && <DetectButton discover={discover} />}
@@ -579,34 +600,30 @@ function PlexCard({ status }: { status: IntegrationsStatus }) {
           <DetectPanel discover={discover} empty={candidates.length === 0}>
             {candidates.map((c) => (
               <CandidateRow key={c.container} c={c} onUse={() => c.url && setUrl(c.url)}>
-                <ConfigImport c={c} what="The token" label="Import token from Preferences.xml" loading={importToken.isPending} onImport={() => importToken.mutate(c)} />
+                {tokenImport && <ConfigImport c={c} what={tokenImport.what} label={tokenImport.label} loading={importToken.isPending} onImport={() => importToken.mutate(c)} />}
               </CandidateRow>
             ))}
           </DetectPanel>
 
           <div className="grid gap-3.5 sm:grid-cols-2">
-            <FormField label="URL" htmlFor={ids.url} hint="Base address, e.g. http://127.0.0.1:32400">
+            <FormField label="URL" htmlFor={ids.url} hint={`Base address, e.g. ${urlExample}`}>
               <Input
                 id={ids.url}
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                placeholder="http://127.0.0.1:32400"
+                placeholder={urlExample}
                 className="num"
                 inputMode="url"
                 autoComplete="off"
                 spellCheck={false}
               />
             </FormField>
-            <FormField
-              label="Token"
-              htmlFor={ids.token}
-              hint={p.hasToken ? "A token is saved (encrypted). Leave blank to keep it." : "Use Detect to import it, or paste your X-Plex-Token."}
-            >
-              <SecretInput id={ids.token} value={token} onChange={setToken} placeholder={p.hasToken ? "•••••••••••••••• (saved)" : "Paste token"} autoComplete="off" />
+            <FormField label={secretLabel} htmlFor={ids.token} hint={p.hasToken ? hint.saved : hint.empty}>
+              <SecretInput id={ids.token} value={token} onChange={setToken} placeholder={p.hasToken ? "•••••••••••••••• (saved)" : placeholder} autoComplete="off" />
             </FormField>
           </div>
 
-          {p.available && <p className="text-xs text-muted">Home shows what is playing, recently watched and recently added. Wargo never changes anything in Plex.</p>}
+          {p.available && <p className="text-xs text-muted">Home shows what is playing, recently watched and recently added. Wargo never changes anything in {name}.</p>}
 
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3.5">
             <TestOutcome result={test} />
@@ -622,5 +639,36 @@ function PlexCard({ status }: { status: IntegrationsStatus }) {
         </form>
       )}
     </Card>
+  );
+}
+
+function PlexCard({ status }: { status: IntegrationsStatus }) {
+  return (
+    <MediaServerCard
+      status={status}
+      provider="plex"
+      name="Plex"
+      logo={plexLogo}
+      secretLabel="Token"
+      hint={{ saved: "A token is saved (encrypted). Leave blank to keep it.", empty: "Use Detect to import it, or paste your X-Plex-Token." }}
+      placeholder="Paste token"
+      urlExample="http://127.0.0.1:32400"
+      tokenImport={{ what: "The token", label: "Import token from Preferences.xml" }}
+    />
+  );
+}
+
+function JellyfinCard({ status }: { status: IntegrationsStatus }) {
+  return (
+    <MediaServerCard
+      status={status}
+      provider="jellyfin"
+      name="Jellyfin"
+      logo={jellyfinLogo}
+      secretLabel="API key"
+      hint={{ saved: "A key is saved (encrypted). Leave blank to keep it.", empty: "Dashboard > API Keys, create one named Wargo." }}
+      placeholder="Paste API key"
+      urlExample="http://127.0.0.1:8096"
+    />
   );
 }

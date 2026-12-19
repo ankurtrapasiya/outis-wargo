@@ -4,7 +4,6 @@ package integrations
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -28,22 +27,24 @@ func (s *Service) SetNotify(c *notify.Center) {
 
 // watchSource is what the watcher polls (the Service, or a fake in tests).
 type watchSource interface {
-	plexConfigured() bool
-	fetchStreams(ctx context.Context) ([]notify.Stream, error)
+	// streamsConfigured is true while any media server is set up.
+	streamsConfigured() bool
+	// fetchStreams reads each provider's streams.
+	fetchStreams(ctx context.Context) []providerStreams
 }
 
 // watchSink is what the watcher reports to (*notify.Center).
 type watchSink interface {
 	Mode(cat notify.Category) notify.Mode
 	SetDownloads(ctx context.Context, list []notify.Download)
-	SetStreams(ctx context.Context, list []notify.Stream)
+	SetStreams(ctx context.Context, list []notify.Stream, quiet ...string)
 	ResetDownloads()
 	ResetStreams()
 }
 
-// watch polls Plex for stream notifications, with or without a browser
-// open. Transmission is polled by runPoller. One goroutine, so the Set
-// calls are serialized.
+// watch polls the media servers for stream notifications, with or without
+// a browser open. Transmission is polled by runPoller. One goroutine, so
+// the Set calls are serialized.
 func (s *Service) watch(ctx context.Context) {
 	if s.notify == nil {
 		return
@@ -54,36 +55,45 @@ func (s *Service) watch(ctx context.Context) {
 func runWatch(ctx context.Context, src watchSource, dst watchSink) {
 	st := time.NewTicker(watchStreamsEvery)
 	defer st.Stop()
-	pollStreams(ctx, src, dst)
+	var m streamMerger
+	pollStreams(ctx, src, dst, &m)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-st.C:
-			pollStreams(ctx, src, dst)
+			pollStreams(ctx, src, dst, &m)
 		}
 	}
 }
 
-// pollStreams reports Plex sessions when Plex is set up and the category
-// is on. A failed fetch reports nothing: an empty list would end every
-// stream. While it does not poll, the next report is a baseline, so what
-// started meanwhile is not pushed when polling resumes.
-func pollStreams(ctx context.Context, src watchSource, dst watchSink) {
-	if !src.plexConfigured() || !anyOn(dst, notify.StreamStarted) {
+// pollStreams reports the media servers' sessions when any is set up and
+// the category is on. While it does not poll, the next report is a
+// baseline, so what started meanwhile is not pushed when polling resumes.
+// m carries a failing provider's streams and makes each provider's first
+// list its baseline; nothing is reported unless m.reportable says so, as
+// an empty list would end every stream.
+func pollStreams(ctx context.Context, src watchSource, dst watchSink, m *streamMerger) {
+	if !src.streamsConfigured() || !anyOn(dst, notify.StreamStarted) {
 		dst.ResetStreams()
+		*m = streamMerger{}
 		return
 	}
-	list, err := src.fetchStreams(ctx)
-	if err != nil || ctx.Err() != nil {
+	results := src.fetchStreams(ctx)
+	if ctx.Err() != nil {
 		return
 	}
-	// Switched off during the fetch: its result is not reported.
-	if !src.plexConfigured() {
+	// Every server switched off during the fetch: nothing to report.
+	if !src.streamsConfigured() {
 		dst.ResetStreams()
+		*m = streamMerger{}
 		return
 	}
-	dst.SetStreams(ctx, list)
+	if !m.reportable(results) {
+		return
+	}
+	list, first := m.merge(time.Now(), results)
+	dst.SetStreams(ctx, list, first...)
 }
 
 func anyOn(dst watchSink, cats ...notify.Category) bool {
@@ -95,29 +105,11 @@ func anyOn(dst watchSink, cats ...notify.Category) bool {
 	return false
 }
 
-func (s *Service) plexConfigured() bool {
-	p := s.plexSettings()
-	return p.URL != "" && p.TokenSealed != ""
-}
-
 // downloadFields are the torrent fields toDownloads reads. They are also
 // what the light snapshots hold, and autoRemove's finished() reads
 // hashString, status, percentDone and error from those, so these must stay.
 var downloadFields = []string{
 	"hashString", "name", "status", "percentDone", "rateDownload", "eta", "error", "errorString", "addedDate",
-}
-
-func (s *Service) fetchStreams(ctx context.Context) ([]notify.Stream, error) {
-	a, err := s.plexActivity(ctx)
-	if err != nil {
-		return nil, err
-	}
-	// Activity succeeds when only history or recent loaded; without
-	// sessions it says nothing about streams.
-	if msg := a.Errors["sessions"]; msg != "" {
-		return nil, errors.New(msg)
-	}
-	return toStreams(a.Sessions), nil
 }
 
 // toDownloads maps Transmission's statuses to the notify ones.
@@ -164,7 +156,7 @@ func toDownloads(ts []TorrentView) []notify.Download {
 
 // toStreams titles each session like "Alex is watching Severance S2 E4"
 // ("Alex is listening to" for music).
-func toStreams(ss []PlexSession) []notify.Stream {
+func toStreams(ss []MediaSession) []notify.Stream {
 	out := make([]notify.Stream, 0, len(ss))
 	for _, p := range ss {
 		what := p.Title
@@ -187,7 +179,7 @@ func toStreams(ss []PlexSession) []notify.Stream {
 			player = p.Product
 		}
 		out = append(out, notify.Stream{
-			SessionKey: p.SessionKey, User: p.User, RatingKey: p.RatingKey, ShowKey: p.ShowKey,
+			Provider: p.Provider, SessionKey: p.SessionKey, User: p.User, ItemKey: p.ItemKey, ShowKey: p.ShowKey,
 			Title: title, Player: player, State: p.State,
 			ViewOffset: time.Duration(p.ViewOffset) * time.Millisecond,
 			Duration:   time.Duration(p.Duration) * time.Millisecond,

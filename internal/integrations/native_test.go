@@ -40,6 +40,9 @@ func TestNativeLocationsInvariants(t *testing.T) {
 	for _, goos := range []string{"linux", "darwin"} {
 		locs := nativeLocations("/home/alice", goos)
 		for _, app := range nativeApps {
+			if app == "jellyfin" {
+				continue // found by probing its port only, no config to read
+			}
 			if !slices.ContainsFunc(locs, func(l nativeLoc) bool { return l.App == app }) {
 				t.Errorf("%s: no location for %s", goos, app)
 			}
@@ -135,6 +138,7 @@ func TestProbe(t *testing.T) {
 		w.Write([]byte(`<!doctype html><html><head><title>Sonarr</title></head></html>`))
 	})
 	other := serve(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("hello")) })
+	jf, emby := serve(t, jellyfinIdentity("Jellyfin Server")), serve(t, jellyfinIdentity("Emby Server"))
 	// Prowlarr and Sonarr with Forms login send / to their login page.
 	loginApp := func(name string) string {
 		return serve(t, func(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +170,10 @@ func TestProbe(t *testing.T) {
 		{"prowlarr", sonarrLogin, false},
 		{"prowlarr", prowlarrBasic, true},
 		{"prowlarr", other, false},
+		{"jellyfin", jf, true},
+		{"jellyfin", emby, false},
+		{"jellyfin", plex, false},
+		{"jellyfin", other, false},
 	}
 	for _, c := range cases {
 		if got, _ := probeID(ctx, client, c.app, c.url); got != c.want {
@@ -200,7 +208,7 @@ func prowlarrConf(t *testing.T, port int) nativeLoc {
 func TestNativeCandidatesFromConfigPort(t *testing.T) {
 	u, port := prowlarrServer(t)
 	loc := prowlarrConf(t, port)
-	p, tr, px := nativeCandidates(context.Background(), []nativeLoc{loc}, "127.0.0.1", nil, nil)
+	p, tr, px, _ := nativeCandidates(context.Background(), []nativeLoc{loc}, "127.0.0.1", nil, nil)
 	if len(p) != 1 || len(tr) != 0 || len(px) != 0 {
 		t.Fatalf("candidates = %+v %+v %+v", p, tr, px)
 	}
@@ -213,7 +221,7 @@ func TestNativeCandidatesFromConfigPort(t *testing.T) {
 func TestNativeCandidatesSkipsContainerURL(t *testing.T) {
 	u, port := prowlarrServer(t)
 	have := []Candidate{{Source: "container", Container: "prowlarr", URL: u}}
-	p, _, _ := nativeCandidates(context.Background(), []nativeLoc{prowlarrConf(t, port)}, "127.0.0.1", nil, have)
+	p, _, _, _ := nativeCandidates(context.Background(), []nativeLoc{prowlarrConf(t, port)}, "127.0.0.1", nil, have)
 	if len(p) != 0 {
 		t.Fatalf("a container already at %s must not repeat as native: %+v", u, p)
 	}
@@ -222,7 +230,7 @@ func TestNativeCandidatesSkipsContainerURL(t *testing.T) {
 func TestNativeCandidatesNotAnswering(t *testing.T) {
 	// Something answers on the port, but not Prowlarr.
 	_, port := portOf(t, serve(t, http.NotFound))
-	p, _, _ := nativeCandidates(context.Background(), []nativeLoc{prowlarrConf(t, port)}, "127.0.0.1", nil, nil)
+	p, _, _, _ := nativeCandidates(context.Background(), []nativeLoc{prowlarrConf(t, port)}, "127.0.0.1", nil, nil)
 	if len(p) != 1 || p[0].URL != "" || p[0].Note != fmt.Sprintf("Not answering on port %d", port) || p[0].ConfigPath == "" {
 		t.Fatalf("candidates = %+v", p)
 	}
@@ -230,7 +238,7 @@ func TestNativeCandidatesNotAnswering(t *testing.T) {
 
 func TestNativeCandidatesDefaultPortWithoutConfig(t *testing.T) {
 	u, port := prowlarrServer(t)
-	p, _, _ := nativeCandidates(context.Background(), nil, "127.0.0.1", map[string]int{"prowlarr": port}, nil)
+	p, _, _, _ := nativeCandidates(context.Background(), nil, "127.0.0.1", map[string]int{"prowlarr": port}, nil)
 	if len(p) != 1 || p[0].URL != u || p[0].ConfigPath != "" {
 		t.Fatalf("candidates = %+v", p)
 	}
@@ -258,7 +266,7 @@ func plexConf(t *testing.T, id string) nativeLoc {
 
 func TestNativeCandidatesPlexMatchesItsConfig(t *testing.T) {
 	port := plexServer(t, "server-a")
-	_, _, px := nativeCandidates(context.Background(), []nativeLoc{plexConf(t, "server-a")}, "127.0.0.1", map[string]int{"plex": port}, nil)
+	_, _, px, _ := nativeCandidates(context.Background(), []nativeLoc{plexConf(t, "server-a")}, "127.0.0.1", map[string]int{"plex": port}, nil)
 	if len(px) != 1 || px[0].URL == "" || px[0].ConfigPath == "" || !px[0].ConfigReadable {
 		t.Fatalf("candidates = %+v", px)
 	}
@@ -268,7 +276,7 @@ func TestNativeCandidatesPlexMatchesItsConfig(t *testing.T) {
 // be handed the real server's config, or import would send it the token.
 func TestNativeCandidatesPlexImpostorGetsNoConfig(t *testing.T) {
 	port := plexServer(t, "someone-else")
-	_, _, px := nativeCandidates(context.Background(), []nativeLoc{plexConf(t, "server-a")}, "127.0.0.1", map[string]int{"plex": port}, nil)
+	_, _, px, _ := nativeCandidates(context.Background(), []nativeLoc{plexConf(t, "server-a")}, "127.0.0.1", map[string]int{"plex": port}, nil)
 	for _, c := range px {
 		if c.URL != "" && c.ConfigPath != "" {
 			t.Fatalf("impostor at %s got the config: %+v", c.URL, px)
@@ -294,7 +302,7 @@ func TestNativeCandidatesConfigOnDefaultPortIsOneRow(t *testing.T) {
 	root := t.TempDir()
 	os.WriteFile(filepath.Join(root, "config.xml"), []byte("<Config><ApiKey>nativekey0123456789</ApiKey></Config>"), 0o600)
 	loc := nativeLoc{App: "prowlarr", Root: root, Rel: "config.xml", Format: "prowlarr-xml"}
-	p, _, _ := nativeCandidates(context.Background(), []nativeLoc{loc}, "127.0.0.1", map[string]int{"prowlarr": port}, nil)
+	p, _, _, _ := nativeCandidates(context.Background(), []nativeLoc{loc}, "127.0.0.1", map[string]int{"prowlarr": port}, nil)
 	if len(p) != 1 || p[0].URL != u || !p[0].ConfigReadable {
 		t.Fatalf("candidates = %+v, want one row carrying the config", p)
 	}
@@ -313,12 +321,12 @@ func TestNativeCandidatesUnreadableConfig(t *testing.T) {
 	}
 	// Answering on the default port: the row points at the file and says it can't be read.
 	u, port := prowlarrServer(t)
-	p, _, _ := nativeCandidates(context.Background(), []nativeLoc{unreadable()}, "127.0.0.1", map[string]int{"prowlarr": port}, nil)
+	p, _, _, _ := nativeCandidates(context.Background(), []nativeLoc{unreadable()}, "127.0.0.1", map[string]int{"prowlarr": port}, nil)
 	if len(p) != 1 || p[0].URL != u || p[0].ConfigPath == "" || p[0].ConfigReadable {
 		t.Fatalf("answering: %+v", p)
 	}
 	// Nothing answering: listed with a note.
-	p, _, _ = nativeCandidates(context.Background(), []nativeLoc{unreadable()}, "127.0.0.1", nil, nil)
+	p, _, _, _ = nativeCandidates(context.Background(), []nativeLoc{unreadable()}, "127.0.0.1", nil, nil)
 	if len(p) != 1 || p[0].URL != "" || p[0].Note != "Installed, but not answering on its default port" {
 		t.Fatalf("not answering: %+v", p)
 	}
@@ -331,7 +339,7 @@ func TestNativeCandidatesTransmissionHasNoConfig(t *testing.T) {
 	}))
 	root := t.TempDir()
 	os.WriteFile(filepath.Join(root, "settings.json"), []byte(fmt.Sprintf(`{"rpc-port": %d}`, port)), 0o600)
-	_, tr, _ := nativeCandidates(context.Background(), []nativeLoc{{App: "transmission", Root: root, Rel: "settings.json", Format: "transmission-json"}}, "127.0.0.1", nil, nil)
+	_, tr, _, _ := nativeCandidates(context.Background(), []nativeLoc{{App: "transmission", Root: root, Rel: "settings.json", Format: "transmission-json"}}, "127.0.0.1", nil, nil)
 	if len(tr) != 1 || tr[0].URL == "" || tr[0].ConfigPath != "" {
 		t.Fatalf("candidates = %+v", tr)
 	}
