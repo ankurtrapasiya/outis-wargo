@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Boxes, Download, GripVertical, ImageOff, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { ArrowDown, ArrowUp, Boxes, Download, GripVertical, ImageOff, LayoutGrid, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { isHttpUrl } from "@/lib/url";
@@ -536,8 +536,31 @@ export function TileEditor({ className }: { className?: string }) {
   );
 }
 
+/** The Apps dialog: add a shortcut, manage hidden apps. */
+function AppsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange} title="Apps" description="Add a shortcut by its URL or from a running container. Hidden apps are listed here too." size="xl">
+      <TileEditor />
+    </Dialog>
+  );
+}
+
+/** Home's top bar button into the Apps dialog. */
+export function AppsButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <IconButton label="Apps" onClick={() => setOpen(true)}>
+        <LayoutGrid />
+      </IconButton>
+      <AppsDialog open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
+
 /**
- * Home's app grid with edit, delete, drag-to-reorder and the add button.
+ * Home's app grid with edit, delete and drag-to-reorder, plus an add tile
+ * while it is empty (the top bar's Apps button opens the same dialog).
  * The order is saved on the server (shared by every browser).
  */
 export function LauncherGrid({ tiles, size = "large" }: { tiles: Tile[]; size?: TileSize }) {
@@ -581,24 +604,24 @@ export function LauncherGrid({ tiles, size = "large" }: { tiles: Tile[]; size?: 
         size={size}
         edit={{ onEdit: setEditing, onDelete: setDeleting, onReorder }}
         trailing={
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            aria-label="Add or manage apps"
-            title="Add or manage apps"
-            className={cn(
-              "flex min-w-0 items-center justify-center gap-2 border border-dashed border-border-strong text-subtle transition-colors hover:border-accent hover:bg-accent-soft hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/25",
-              tileBoxClass[size],
-            )}
-          >
-            <Plus className={size === "small" ? "size-5" : "size-7"} strokeWidth={1.75} />
-            {size === "small" && <span className="text-ui font-medium">Add app</span>}
-          </button>
+          tiles.length === 0 && (
+            <button
+              type="button"
+              onClick={() => setAdding(true)}
+              aria-label="Add or manage apps"
+              title="Add or manage apps"
+              className={cn(
+                "flex min-w-0 items-center justify-center gap-2 border border-dashed border-border-strong text-subtle transition-colors hover:border-accent hover:bg-accent-soft hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/25",
+                tileBoxClass[size],
+              )}
+            >
+              <Plus className={size === "small" ? "size-5" : "size-7"} strokeWidth={1.75} />
+              {size === "small" && <span className="text-ui font-medium">Add app</span>}
+            </button>
+          )
         }
       />
-      <Dialog open={adding} onOpenChange={setAdding} title="Apps" description="Add a shortcut by its URL or from a running container. Hidden apps are listed here too." size="xl">
-        <TileEditor />
-      </Dialog>
+      <AppsDialog open={adding} onOpenChange={setAdding} />
       <TileDialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)} tile={editing} groups={groups} />
       <DeleteTileDialog tile={deleting} onClose={() => setDeleting(null)} />
     </>

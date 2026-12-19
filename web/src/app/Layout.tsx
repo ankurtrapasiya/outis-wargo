@@ -251,10 +251,12 @@ function TopBar({
   onOpenNav,
   titleRef,
   actionsRef,
+  toolsRef,
 }: {
   onOpenNav: () => void;
   titleRef: (el: HTMLDivElement | null) => void;
   actionsRef: (el: HTMLDivElement | null) => void;
+  toolsRef: (el: HTMLDivElement | null) => void;
 }) {
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
@@ -280,6 +282,7 @@ function TopBar({
       <div ref={titleRef} className="min-w-0 flex-1" />
       <ConnectionPill />
       <div ref={actionsRef} className="flex shrink-0 items-center gap-2 max-md:hidden" />
+      <div ref={toolsRef} className="-mr-2 flex shrink-0 items-center gap-1 empty:hidden" />
       <Bell />
     </header>
   );
@@ -309,7 +312,8 @@ export function Layout() {
   const [drawer, setDrawer] = useState(false);
   const [titleSlot, setTitleSlot] = useState<HTMLDivElement | null>(null);
   const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
-  const slots = useMemo(() => ({ title: titleSlot, actions: actionsSlot }), [titleSlot, actionsSlot]);
+  const [toolsSlot, setToolsSlot] = useState<HTMLDivElement | null>(null);
+  const slots = useMemo(() => ({ title: titleSlot, actions: actionsSlot, tools: toolsSlot }), [titleSlot, actionsSlot, toolsSlot]);
   const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const loc = useLocation();
   const { data: me } = useMe();
@@ -398,7 +402,7 @@ export function Layout() {
       </D.Root>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar onOpenNav={() => setDrawer(true)} titleRef={setTitleSlot} actionsRef={setActionsSlot} />
+        <TopBar onOpenNav={() => setDrawer(true)} titleRef={setTitleSlot} actionsRef={setActionsSlot} toolsRef={setToolsSlot} />
         <main id="main" className="@container/main min-w-0 flex-1 px-3 pb-8 pt-1 sm:px-5 lg:px-7">
           {/* Per-route boundary: a crashing page keeps the shell usable. */}
           <ErrorBoundary resetKey={loc.pathname}>

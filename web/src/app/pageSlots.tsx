@@ -9,8 +9,10 @@ import { createContext, useContext } from "react";
 export interface PageSlots {
   title: HTMLElement | null;
   actions: HTMLElement | null;
+  /** Icon buttons next to the bell, kept in the bar on every width. */
+  tools: HTMLElement | null;
 }
 
-export const PageSlotsContext = createContext<PageSlots>({ title: null, actions: null });
+export const PageSlotsContext = createContext<PageSlots>({ title: null, actions: null, tools: null });
 
 export const usePageSlots = () => useContext(PageSlotsContext);

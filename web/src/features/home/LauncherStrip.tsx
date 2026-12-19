@@ -15,7 +15,6 @@ export function LauncherStrip() {
   return (
     <>
       {error && <ErrorNote error={error} className="mb-2" />}
-      {/* Even without tiles the add button stays, as the way into the apps editor. */}
       <LauncherGrid tiles={tiles} size={size} />
     </>
   );

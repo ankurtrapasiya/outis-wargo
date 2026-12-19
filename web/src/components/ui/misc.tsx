@@ -135,6 +135,7 @@ export function PageHeader({
   title,
   description,
   actions,
+  tools,
   children,
   inline,
   parent,
@@ -144,6 +145,8 @@ export function PageHeader({
   parent?: { label: string; to: string };
   description?: ReactNode;
   actions?: ReactNode;
+  /** Icon buttons for the top bar next to the bell, on every width (in the page row outside the app shell). */
+  tools?: ReactNode;
   children?: ReactNode;
   /** Description on the title's line ("Title • description") on wide screens, below it on phones. */
   inline?: boolean;
@@ -157,7 +160,12 @@ export function PageHeader({
           <h1 className="text-2xl font-bold tracking-tight">{parent ? `${parent.label} › ${title}` : title}</h1>
           {description && <p className="mt-1 text-sm text-muted">{description}</p>}
         </div>
-        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        {(actions || tools) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {tools}
+            {actions}
+          </div>
+        )}
         {children}
       </div>
     );
@@ -203,6 +211,7 @@ export function PageHeader({
         slots.title,
       )}
       {actionsInBar && createPortal(<div className="flex items-center gap-2">{actions}</div>, slots.actions!)}
+      {tools && slots.tools && createPortal(tools, slots.tools)}
       {((actions && !actionsInBar) || children) && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
           {!actionsInBar && actions}

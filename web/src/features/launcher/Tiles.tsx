@@ -170,7 +170,7 @@ export function TileDetail({ tile }: { tile: Pick<Tile, "url" | "builtin"> }) {
 /**
  * Home's app tiles: large squares, or small rows with the icon left of the
  * name. `trailing` goes after the last tile, in the same grid (the add
- * button).
+ * tile of an empty grid).
  */
 export function TileGrid({ tiles, edit, trailing, size = "large" }: { tiles: Tile[]; edit?: TileGridEdit; trailing?: ReactNode; size?: TileSize }) {
   const small = size === "small";
