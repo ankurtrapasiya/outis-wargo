@@ -41,7 +41,10 @@ if [ -z "${GO:-}" ]; then
 		die "Go not found; install Go $(sed -n 's/^go //p' go.mod) or newer"
 	fi
 fi
-command -v npm >/dev/null 2>&1 || die "npm not found; install Node.js 22 or newer"
+command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || die "Node.js not found; install Node.js 22.18 or newer"
+# 22.18 is the first release that runs the web tests' .ts files directly.
+node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' ||
+	die "Node.js $(node -v) is too old; install Node.js 22.18 or newer"
 
 CFG="${WARGO_DEV_CONFIG:-dev.local.toml}"
 if [ ! -f "$CFG" ]; then
