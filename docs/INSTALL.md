@@ -125,7 +125,9 @@ Open `http://<server-ip>:2207` from any device on your network and sign in
 with your **server** account's username and password, then set up a
 two-factor code.
 `WARGO_USER` is the server account that signs in; without it, Wargo picks the
-first regular member of `wheel`, `sudo` or `admin`.
+first regular member of `wheel`, `sudo` or `admin`. Wargo listens on port
+2207; to use another port, change it in `WARGO_LISTEN` in the compose file
+(see [Changing the port](DOCKER.md#changing-the-port)).
 
 The container has wide access to the server (privileged mode, the host's
 processes and network, and the host's files at `/host`) so it can show

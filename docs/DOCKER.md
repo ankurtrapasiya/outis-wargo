@@ -88,6 +88,16 @@ too, and environment variables win over the file.
 passkeys, two-factor codes and sessions, so you can sign in again with your
 password.
 
+### Changing the port
+
+Wargo uses the host's network directly, so a `ports:` mapping in the compose
+file has no effect. The port is part of `WARGO_LISTEN`, which defaults to
+`0.0.0.0:2207`. To use another port, change the port number in that line of
+the compose file, or set `WARGO_LISTEN` in a `.env` file next to it, then run
+`docker compose up -d`. The health check follows the new port. A compose file
+you downloaded before this line was added works the same way: add
+`WARGO_LISTEN` under `environment:`.
+
 ## Why each run option is needed
 
 | Option | Why Wargo needs it |

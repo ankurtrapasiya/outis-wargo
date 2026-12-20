@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Wargo in container mode. Read docs/DOCKER.md first: this container is
-# deliberately NOT isolated from the host — Wargo needs the host's processes,
+# deliberately NOT isolated from the host: Wargo needs the host's processes,
 # filesystem, network and Docker to do its job, so it is equivalent to root
 # on the host. Expose it only behind TLS (reverse proxy / tunnel).
 services:
@@ -24,9 +24,12 @@ services:
       # Host admin account to sign in as. Default: the first member of
       # wheel/sudo/admin with uid >= 1000.
       WARGO_USER: ${WARGO_USER:-}
-      # Defaults to 0.0.0.0:2207 (reachable on the LAN over plain HTTP).
-      # To keep it on this server only (reverse proxy or tunnel here):
-      # WARGO_LISTEN: 127.0.0.1:2207
+      # Address and port Wargo listens on: port 2207 on every interface, so
+      # it is reachable on the LAN over plain HTTP. With host networking a
+      # "ports:" mapping has no effect, so change the port number here (or
+      # set WARGO_LISTEN in a .env file next to this one). To keep Wargo on
+      # this server only (reverse proxy or tunnel here), use 127.0.0.1:2207.
+      WARGO_LISTEN: ${WARGO_LISTEN:-0.0.0.0:2207}
       # Public URLs for WebSockets and passkeys (comma-separated):
       # WARGO_ORIGINS: https://wargo.example.com
       # Reverse proxies whose X-Forwarded-For is trusted:
