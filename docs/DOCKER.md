@@ -1,21 +1,26 @@
 # Running Wargo in Docker (container mode)
 
-Wargo can run from a container image instead of a native install. It keeps
-almost every feature: metrics, processes, terminal, file manager, OS updates,
-Docker management and sign-in with your server account. It does this by
-looking at the host (the server itself) through a few deliberate openings in
-the container.
+Wargo can run from a container image instead of a native install. This is
+called container mode. You get the same features as a native install: system
+stats, processes, terminal, files, OS updates, the Containers page and sign-in
+with your server account. Wargo does this by looking at the server through a few deliberate
+openings in the container.
 
-> **This container is not a sandbox.** It runs privileged, shares the host's
-> processes, network and hostname, and mounts the host's whole filesystem.
-> Anyone who controls Wargo controls the server as root. Protect it exactly
-> like a native install (see [SECURITY.md](SECURITY.md)): strong sign-in,
-> HTTPS in front, and ideally a login proxy such as Cloudflare Access.
+The trade-off is simple: **this container is not a sandbox.** It runs
+privileged, shares the server's processes, network and hostname, and mounts
+the server's whole filesystem. It is effectively root on the server, so
+anyone who controls Wargo controls the server. Choose container mode because
+you like managing apps with Docker, not because you expect extra isolation.
+Protect it exactly like a native install (see [SECURITY.md](SECURITY.md)):
+strong sign-in, HTTPS in front, and ideally a login proxy.
 
 ## Quick start
 
+Save this as `compose.yaml` in a new folder (it's a shorter copy of
+[deploy/docker/compose.yaml](../deploy/docker/compose.yaml), which has comments
+for every optional setting):
+
 ```yaml
-# deploy/docker/compose.yaml
 services:
   wargo:
     image: ghcr.io/kushalpandya/wargo:${WARGO_TAG:-latest}
@@ -31,33 +36,36 @@ services:
       - wargo-data:/data
     environment:
       WARGO_HOST_ROOT: /host
-      WARGO_USER: ${WARGO_USER:-}   # account to sign in with; default: first wheel/sudo member with uid >= 1000
+      WARGO_USER: ${WARGO_USER:-}
 volumes:
   wargo-data:
 ```
 
+Start it from that folder, naming the server account you want to sign in with:
+
 ```sh
-WARGO_USER=$USER docker compose -f deploy/docker/compose.yaml up -d
-docker logs wargo        # shows the account in use and any setup problem
+WARGO_USER=$USER docker compose up -d
+docker logs wargo    # shows the account in use and any setup problem
 ```
 
-The container listens on **port 2207 on every network interface**, so you can
-reach it from your local network at `http://<server-ip>:2207` (or
-`http://<hostname>.local:2207`). Plain HTTP on your network works, but your
-password and session are sent unencrypted, and passkeys and terminal
-copy/paste need HTTPS or `localhost`. Outside a trusted home network, either
-put HTTPS in front ([REVERSE_PROXY.md](REVERSE_PROXY.md)), or keep Wargo on
-the server only with `WARGO_LISTEN=127.0.0.1:2207` and reach it through a
-proxy, a tunnel or `ssh -L 2207:127.0.0.1:2207 <server>`.
+Open `http://<server-ip>:2207` and sign in with that account's password. Then
+set up a two-factor code, just like a native install. You can add a passkey
+later in **Settings > Security**.
 
-Sign in with your **server** account's password, then set up a two-factor
-code or a passkey, just like a native install.
+The step-by-step install is in [INSTALL.md](INSTALL.md#docker-install).
 
-**Image tags:** each release gets its own tag (for example `v1.0.0`).
-`latest` points to the newest stable release and `next` to the newest
-release including pre-releases. To stay on one version, set
-`WARGO_TAG=v1.0.0`. Images
-are built for amd64 and arm64.
+**Port and HTTPS.** The container listens on port 2207 on every network
+interface, over plain HTTP. That is fine on a trusted home network, but your
+password travels unencrypted, and passkeys and terminal copy and paste need
+HTTPS (or `localhost`). To reach Wargo from outside, put HTTPS in front as
+described in [Access from anywhere](INSTALL.md#access-from-anywhere). You can
+also keep Wargo on the server only with `WARGO_LISTEN=127.0.0.1:2207` and
+reach it through a proxy, a tunnel or `ssh -L 2207:127.0.0.1:2207 <server>`.
+
+**Image tags.** Each release has its own tag (for example `v1.4.0`). `latest`
+is the newest stable release and `next` is the newest release including
+pre-releases. To stay on one version, set `WARGO_TAG=v1.4.0`. Images are
+built for amd64 and arm64.
 
 ## Settings
 
@@ -67,131 +75,91 @@ too, and environment variables win over the file.
 
 | Variable | What it does | Default |
 |---|---|---|
-| `WARGO_HOST_ROOT` | Where the host's `/` is mounted. Setting it turns on container mode. | `/host` (set in the image) |
-| `WARGO_USER` | The server account that can sign in | first regular member of `wheel`, `sudo` or `admin` |
-| `WARGO_LISTEN` | Address and port to listen on | `0.0.0.0:2207` (every interface) |
-| `WARGO_ORIGINS` | Your public addresses, separated by commas. **Required** for every public hostname you use; Wargo refuses other hostnames (HTTP 421) to block DNS rebinding attacks. IP addresses, `localhost`, the server's hostname and `.local`/`.lan` names work without it. | none |
-| `WARGO_TRUSTED_PROXIES` | Address ranges (CIDRs) of proxies whose forwarded headers Wargo trusts | none |
-| `WARGO_FILES_ROOTS` | Folders shown in the file manager, as `Name=/path,Other=/path` (paths on the host) | your home folder, plus `/DATA` if it exists |
-| `WARGO_DATA_DIR` | Where the database, keys and uploads in progress are kept | `/data` |
-| `WARGO_CONFIG` | Path of the config file | `/data/config.toml` |
+| `WARGO_HOST_ROOT` | Where the server's `/` is mounted. Setting it turns on container mode. | `/host` (set in the image) |
+| `WARGO_USER` | The server account that can sign in. Must be a regular admin account, not root. | first regular member of `wheel`, `sudo` or `admin` |
+| `WARGO_LISTEN` | Address and port to listen on | `0.0.0.0:2207` |
+| `WARGO_ORIGINS` | Your public addresses, comma-separated, for example `https://wargo.example.com`. Needed for every public hostname you use; Wargo refuses unknown hostnames to block DNS rebinding. IP addresses, `localhost`, the server's hostname and `.local` or `.lan` names work without it. | none |
+| `WARGO_TRUSTED_PROXIES` | Address ranges (CIDRs) of proxies whose forwarded headers Wargo trusts, for example `127.0.0.1/32` | none |
+| `WARGO_FILES_ROOTS` | Folders shown in Files, as `Name=/path,Other=/path` (paths on the server) | your home folder, plus `/DATA` if it exists |
+| `WARGO_DATA_DIR` | Where the database and keys are kept | `/data` (set in the image) |
+| `WARGO_CONFIG` | Path of the optional config file | `/data/config.toml` |
 
-These variables also work for native installs.
-
-**Locked out?** Run `docker exec wargo wargo admin reset-auth`, then sign in
-with your password.
+**Locked out?** Run `docker exec wargo wargo admin reset-auth`. It removes all
+passkeys, two-factor codes and sessions, so you can sign in again with your
+password.
 
 ## Why each run option is needed
 
-| Option | Needed for |
+| Option | Why Wargo needs it |
 |---|---|
-| `/:/host` | Files; the host's `/etc/passwd`, `group` and `shadow` (sign-in); `/proc` and `/sys`; OS details; package databases; upgrade logs |
-| `pid: host` | The process list, sending signals, and running commands on the host |
-| `privileged: true` | Running commands inside the host's environment (`nsenter`), acting as your account for file access, and reading host-only system information |
-| `network_mode: host` | Network statistics and interfaces, and listening on the server's own address |
-| `uts: host` | Showing the server's real hostname |
-| `/var/run/docker.sock` | The Containers page, app suggestions for the launcher, and finding integrations |
+| `privileged: true` | To run commands on the server itself and to act as your account when it touches files. |
+| `network_mode: host` | To show network stats and to listen on the server's own address. |
+| `pid: host` | To see the server's processes and stop or signal them. |
+| `uts: host` | To show the server's real hostname. |
+| `/:/host` | To reach your files, the server's accounts (for sign-in), system stats, OS details and package databases. |
+| `/var/run/docker.sock` | To power the Containers page, suggest apps for the launcher and detect integrations. |
+| `wargo-data:/data` | To keep Wargo's database, keys and settings across container updates. |
 
-When it starts, Wargo checks these and stops with a clear message if one is
+Wargo checks these when it starts and stops with a clear message if one is
 missing, for example "not in the host PID namespace: set pid: host".
 
-## How it works
+## How it differs from a native install
 
-This section is for the curious. All container-specific code lives in
-`internal/host`.
+Day to day, it looks and works the same. A few things happen differently
+behind the scenes:
 
-- **Paths.** Every host path Wargo reads (`/etc/os-release`, `/sys/...`,
-  `/proc/1/mountinfo`, `/var/lib/pacman`, `/dev/disk/by-label`, mount points,
-  compose files, file manager folders) is looked up under `/host`. Symlinks
-  are followed *inside* the host's filesystem, so links like
-  `/home -> /var/home` can't point into the container. The metrics library
-  (gopsutil) is told where the host's `/proc`, `/sys`, `/etc` and so on are,
-  and reads the host's mount table from PID 1.
-- **Users.** Wargo reads the host's `passwd`, `group` and `shadow` files
-  directly, because the container itself only knows the image's accounts.
-- **Host commands** run inside the host's environment through
-  `nsenter -t 1 -m -u -i -n -C -- …`, using the host's own programs. Commands
-  that natively run without root (update checks, `docker compose`, container
-  shells) switch to your account with the host's
-  `setpriv --reuid --regid --init-groups` (or `su` if that's missing), so they
-  get exactly your user and groups.
-- **Terminal.** A host shell is `su -l <user>` on the host, a real login with
-  your groups, home folder and shell. The root shell is
-  `su -l <user> -c 'exec sudo -i'`, so the host's sudo asks for your password
-  in the terminal, just like natively. Container shells use the host's
-  `docker exec` as your user, and tmux runs on the host.
-- **Files.** Each file manager request, and each step of a background job,
-  runs with the file access identity of your account (switched per thread,
-  on a locked thread). So permissions match a native install exactly, and new
-  files belong to you. Only actions you approve as administrator run as root.
-  Uploads in progress are kept in `/data/uploads`, and the trash is on the
-  host in `~/.local/share/wargo/trash`.
-- **OS updates.** Update checks run on the host as your account. Upgrades run
-  as a temporary systemd unit on the host (`systemd-run`) with a fixed wrapper
-  script. The log goes to `/var/log/wargo/<id>.log` on the host and Wargo
-  follows it there, so an upgrade keeps going even if Wargo restarts.
-- **Approvals.** sudo can't help inside a container, so admin actions are
-  approved with your account password (checked against the host's shadow
-  file, with attempts slowed down) or a passkey. See
-  [SECURITY.md](SECURITY.md).
+- **Sign-in** checks your password against the server's own accounts, not the
+  container's.
+- **Admin actions** (root shell, OS upgrades, changes outside your files) are
+  approved with your account password or a passkey, since sudo can't help
+  inside a container.
+- **Files** are read and written as your account, so permissions match a
+  native install and new files belong to you. The trash lives on the server
+  in `~/.local/share/wargo/trash`.
+- **Terminal** opens a real login shell on the server as your account. The
+  root shell asks for your password through sudo, as it would natively.
+- **OS upgrades** run on the server, so they keep going even if Wargo
+  restarts in the middle.
 
-## Updating
+The technical details are in [AGENTS.md](../AGENTS.md).
 
-When a new image is out, click **Update** on Wargo's own row in Containers
-or Updates. This works when Wargo can see where its Docker socket comes from
-on the host (the `/var/run/docker.sock` mount in the compose file above).
+## Updating Wargo
 
-How it works:
+When a new image is out, click **Update** on Wargo's own row in Containers or
+Updates. Wargo pulls the new image and hands the update to a small helper
+container named `wargo-self-update`. The helper recreates Wargo with the same
+settings and waits for it to report healthy. If the new version fails to
+start, the helper brings the old one back. Wargo is down for a short moment,
+then the page reconnects and shows the result. "Update all" never includes
+Wargo itself.
 
-1. Wargo pulls its image again (the same name and tag it runs, e.g.
-   `ghcr.io/kushalpandya/wargo:latest`). If nothing changed, it stops there.
-2. It starts a small helper container named `wargo-self-update` (label
-   `io.wargo.self-update=1`) from the new image, with only the Docker
-   socket mounted and no network.
-3. The helper recreates Wargo's container with the same settings, mounts and
-   networks, like any other container update, and waits for the new one's
-   health check to pass. If it doesn't, the new container is removed and the
-   old one starts again.
-4. The Wargo that runs afterwards (new or old) reads the helper's result and
-   log, records it in the audit log, and removes the helper. The page
-   reconnects by itself and shows the outcome.
-
-Wargo is down for a short while during the update. "Update all" never
-includes Wargo itself.
-
-If the button isn't offered, or something goes wrong, update from the host
-in the folder of your Wargo compose file:
+If the button isn't offered or something goes wrong, update from the server,
+in the folder with your compose file:
 
 ```sh
 docker compose pull && docker compose up -d
 ```
 
-Wargo shows the helper's log when an update fails. If Wargo doesn't come
-back at all, `docker logs wargo-self-update` on the host shows what
+If Wargo doesn't come back at all, `docker logs wargo-self-update` shows what
 happened.
 
 ## Limitations
 
-- Wargo asks you to confirm before stopping or restarting its own container,
-  and only updates it through the helper described in
-  [Updating](#updating).
-- `wargo-privd` isn't used; Wargo checks passkey approvals itself.
-- Accounts that come from LDAP, SSSD or systemd-homed (not listed in
-  `/etc/passwd` and `/etc/shadow`) can't sign in. Use a local account.
-- The host needs a kernel that supports `nsenter` (any modern Linux). For the
-  best account switching it also needs util-linux `setpriv`, which Debian,
-  Ubuntu, Arch, Fedora and openSUSE include; otherwise `su` is used.
-- Terminal sessions run inside Wargo's container, so stopping or restarting
-  the container closes open shells, including a tmux server Wargo started.
+- Accounts from LDAP, SSSD or systemd-homed (not in `/etc/passwd` and
+  `/etc/shadow`) can't sign in. Use a local account.
+- Stopping or restarting the container closes open terminal sessions,
+  including tmux sessions Wargo started. Wargo asks you to confirm first.
+- The server needs a modern Linux kernel. Account switching works best with
+  util-linux `setpriv`, which Debian, Ubuntu, Arch, Fedora and openSUSE
+  include; otherwise Wargo falls back to `su`.
 
 ## Building the image yourself
+
+From a clone of the repository:
 
 ```sh
 docker build -t wargo:local .
 docker run --rm wargo:local version
 ```
 
-The build has three stages: Node builds the web UI, Go builds the binary
-(linked with PAM and libxcrypt), and the final image is
-`debian:bookworm-slim` with `util-linux`, `libpam0g`, `libcrypt1`,
-`ca-certificates` and `tini`.
+Then set `image: wargo:local` in your compose file.

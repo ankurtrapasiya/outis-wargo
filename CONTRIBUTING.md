@@ -1,79 +1,115 @@
 # Contributing to Wargo
 
-Thanks for helping! Bug reports, ideas and pull requests are all welcome.
-For security issues, please use a private
+Thanks for helping! Bug reports, ideas and pull requests are all welcome. For
+security issues, please open a private
 [security advisory](https://github.com/kushalpandya/wargo/security/advisories/new)
 instead of a public issue.
 
 ## Development setup
 
-Requirements: Go 1.26+, Node.js 22+, a C compiler and PAM headers
-(`pam` on Arch, `libpam0g-dev` on Debian/Ubuntu, `pam-devel` on Fedora).
-On macOS you need the Xcode Command Line Tools (`xcode-select --install`) instead of PAM headers.
-`.tool-versions` pins Go and Node.js for this repo (CI reads its Node.js version from there); with
+You need:
+
+- Go 1.26 or newer
+- Node.js 22.18 or newer
+- A C compiler and PAM headers: `pam` on Arch, `libpam0g-dev` on Debian and
+  Ubuntu, `pam-devel` on Fedora. On macOS, install the Xcode Command Line
+  Tools (`xcode-select --install`) instead.
+
+`.tool-versions` pins the exact Go and Node.js versions (CI uses it too). With
 mise, run `mise install` once and they apply inside the repo only.
+
+Then start the dev server:
 
 ```sh
 git clone https://github.com/kushalpandya/wargo && cd wargo
-scripts/dev.sh          # or: make dev
+scripts/dev.sh    # or: make dev
 ```
 
-This runs the backend and the UI with live reload together; open http://127.0.0.1:5173 and press
-Ctrl+C to stop both. Output is prefixed `[api]` and `[web]`. The first run installs the web
-dependencies and creates `dev.local.toml` (git-ignored), which listens on 127.0.0.1:2207 and skips
-sign-in. Restart the script after changing Go code.
+This runs the backend on 127.0.0.1:2207 and the web app with live reload on
+http://127.0.0.1:5173. Open the second address. Output is prefixed `[api]` and
+`[web]`, and Ctrl+C stops both. Restart the script after changing Go code.
 
-`scripts/dev.sh --lan` (or `make dev ARGS=--lan`) also serves the UI on this machine's LAN
-addresses, for testing from a phone or another computer. The backend stays on loopback behind Vite,
-which then marks every request as forwarded, so the sign-in bypass is refused and everyone,
-including you, signs in with a real account password. On macOS that needs the PAM service file:
+The first run installs the web dependencies and creates `dev.local.toml`
+(git-ignored). It turns on a sign-in bypass so you land straight in the app.
+Wargo only honours that bypass while it listens on 127.0.0.1.
+
+To test from a phone or another computer, run `scripts/dev.sh --lan` (or
+`make dev ARGS=--lan`). The app is then served on your local network and
+everyone, including you, signs in with a real account password. On macOS
+that needs the PAM file once:
 `sudo install -m 0644 deploy/pam/wargo-macos /etc/pam.d/wargo`.
 
-`make` builds the embedded UI and both binaries into `bin/`.
+`make` builds the web app and the binaries into `bin/`.
 
-## Before sending a pull request
+## Running tests
 
 ```sh
-go vet ./... && go test ./...
-cd web && npx tsc -b
-node scripts/audit.mjs http://127.0.0.1:5173/<page>   # layout + accessibility (uses Chrome)
+go vet ./...
+go test ./...
+cd web && npm run typecheck && npm test
 ```
 
-`web/scripts/shot.mjs` takes screenshots at phone, tablet and desktop sizes in
-light and dark themes. Please check both themes for UI changes.
+`make test` runs the Go and web tests together.
 
-### Testing on macOS with Colima
+## Pull request checklist
 
-The Go code only builds on Linux. On a Mac, create a dedicated Colima profile that mounts only this repo
-(`colima start -p wargo --cpu 4 --memory 4 --disk 40 --mount "$PWD"`), then use `scripts/colima-dev.sh test [args]`
-to run vet and `go test -race` on Linux, `scripts/colima-dev.sh deploy` to rebuild and restart a `wargo`
-container (data kept in the `wargo-data` volume), and `scripts/colima-dev.sh logs` to follow its output.
-Your Docker context is left untouched.
+- [ ] `go vet` and `go test` pass.
+- [ ] `npm run typecheck` and `npm test` pass in `web/`.
+- [ ] For UI changes, you checked the page on a phone-sized screen and in both
+  light and dark themes. Two helpers use your installed Chrome (set `CHROME`
+  to its path if it isn't `/usr/bin/google-chrome-stable`), run from `web/`:
+  - `node scripts/shot.mjs <url> <out-prefix>` takes screenshots at phone,
+    tablet and desktop sizes in both themes.
+  - `node scripts/audit.mjs <url>` checks layout and accessibility.
+- [ ] User-facing text and docs are updated if behaviour changed.
+- [ ] Each commit does one thing and has a clear message (see below).
+
+## Testing on Linux from a Mac
+
+Wargo builds and runs on macOS, but container mode and several Linux features
+are only exercised on Linux. Create a Colima profile that mounts only this
+repo, then use the helper script:
+
+```sh
+colima start -p wargo --cpu 4 --memory 4 --disk 40 --mount "$PWD"
+scripts/colima-dev.sh test      # go vet and go test -race on Linux
+scripts/colima-dev.sh deploy    # rebuild and restart a wargo container
+scripts/colima-dev.sh logs      # follow its output
+```
+
+Data is kept in the `wargo-data` volume, and your Mac's Docker context is
+left untouched.
 
 ## Guidelines
 
-- Keep it light. Wargo should stay a single small binary that uses little
-  memory, so only add a dependency when it is clearly worth it.
-- Never keep root access. Anything that needs root goes through the approval
-  flow (`internal/elevate`) and the checked helper (`internal/helper`).
-- Every file operation goes through `os.Root`, and every command is built as
-  a list of arguments, never as a shell string.
-- Use the shared UI components (`web/src/components/ui`) and theme colours
-  instead of fixed colours, and keep pages usable on phones.
-- Commit titles are short commands in sentence case ("Add …", "Fix …").
-  Explain why in a short body.
+- **Keep it light.** Wargo should stay a single small binary that uses little
+  memory. Only add a dependency when it is clearly worth it.
+- **Never keep root access.** Anything that needs root goes through the
+  approval flow, which asks the user each time.
+- **Be careful with files and commands.** File operations stay inside the
+  allowed folders, and commands are built as lists of arguments, never as
+  shell strings.
+- **Reuse the UI kit.** Use the shared components and theme colours instead
+  of fixed colours, and keep every page usable on a phone.
+- **No em or en dashes** in user-facing text or docs. Use a comma, a colon,
+  parentheses or two sentences instead.
+- **Commit messages** start with a short title in sentence case that reads as
+  a command, with no trailing period: "Add Jellyfin beside Plex behind a
+  shared media API", "Show drive health and TRIM in the Storage card". Use
+  the body to explain why.
 
 ## Project layout
 
 ```
-cmd/wargo           main binary (web service, helper, admin commands)
-cmd/wargo-privd     optional root helper for passkey approvals
-internal/…          one package per feature (files, docker, term, pkg, …)
-internal/host       native vs container mode (paths, users, host commands)
-web/                React + Tailwind single-page app, embedded at build time
-deploy/             systemd, PAM, reverse proxy and Docker files
-docs/               install, security, Docker and proxy guides
+cmd/wargo         the main binary (web server, helper, admin commands)
+cmd/wargo-privd   optional root helper for passkey approvals
+internal/         one package per feature (files, docker, term, pkg, ...)
+web/              the React app, built into the binary
+deploy/           systemd, launchd, PAM, Docker and proxy examples
+docs/             guides for installing, Docker, security and agents
 ```
 
-By contributing you agree that your contributions are licensed under the
+[AGENTS.md](AGENTS.md) describes the architecture in detail.
+
+By contributing, you agree that your contributions are licensed under the
 [AGPL-3.0](LICENSE).
